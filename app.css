@@ -77,17 +77,13 @@ select { appearance: none; padding-right: 26px; background-image: linear-gradien
 .page { padding: 18px; max-width: 1500px; margin: 0 auto; }
 .summary { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; color: var(--muted); flex-wrap: wrap; }
 .summary b { color: var(--strong); }
-.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; align-items: start; }
-.slot { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); }
-.slot > header { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--panel-2); border-bottom: 1px solid var(--line); border-radius: var(--r) var(--r) 0 0; }
-.slot > header .n { width: 18px; height: 18px; border-radius: 50%; background: var(--well); display: grid; place-items: center; font-size: 11px; color: var(--muted); }
-.slot > header h3 { font-size: 12px; letter-spacing: .05em; text-transform: uppercase; color: var(--strong); font-weight: 600; }
-.slot .body { padding: 10px; display: grid; gap: 10px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; align-items: start; }
+.cards .add { min-height: 0; aspect-ratio: 4 / 3.9; }
 .add { display: grid; place-items: center; gap: 6px; width: 100%; min-height: 150px; border: 1px dashed var(--line-2); border-radius: var(--r); background: none; color: var(--muted); cursor: pointer; }
 .add:hover { background: var(--hover); color: var(--strong); }
 .add.thin { min-height: 34px; }
 .add span { font-size: 22px; line-height: 1; }
-.card { display: block; width: 100%; text-align: left; background: var(--well); border: 1px solid var(--line-2); border-radius: var(--r); padding: 0; cursor: pointer; overflow: hidden; }
+.card { display: block; width: 100%; text-align: left; background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--r); padding: 0; cursor: pointer; overflow: hidden; }
 .card:hover { border-color: #8a8a8a; }
 .card .thumb { aspect-ratio: 4 / 3; background: #151515 center / cover no-repeat; display: grid; place-items: center; color: #5a5a5a; font-size: 12px; position: relative; }
 .card .thumb .tag { position: absolute; left: 6px; top: 6px; background: rgba(0,0,0,.72); color: #eee; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; padding: 2px 6px; border-radius: 2px; }

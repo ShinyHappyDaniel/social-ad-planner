@@ -110,7 +110,7 @@ function demoStore() {
   const save = function () { try { localStorage.setItem('smp-demo', JSON.stringify(db)); } catch (e) { toast('Demo storage is full'); } };
   let db; try { db = JSON.parse(localStorage.getItem('smp-demo')); } catch (e) {}
   if (!db) {
-    const c = { id: uid(), name: 'Demo Camera Co', handle: 'democamera', token: 'demo' + uid().replace(/-/g, '') + uid().replace(/-/g, ''), slots: ['Product', 'Repost', 'Reel', 'Open'], archived: false };
+    const c = { id: uid(), name: 'Demo Camera Co', handle: 'democamera', token: 'demo' + uid().replace(/-/g, '') + uid().replace(/-/g, ''), slots: ['', '', '', ''], archived: false };
     const w = monday(new Date());
     const post = function (slot, o) { return Object.assign({ id: uid(), client_id: c.id, week: w, slot: slot, publish_date: addDays(w, slot * 2), publish_time: '09:00', platform: 'meta', kind: 'organic', placement: 'feed', title: '', data: {}, media: [], notes: '', status: 'draft', approved_by: null, approved_at: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }, o); };
     const p1 = post(0, { title: 'New lens launch', status: 'in_review', media: [demoImage(1080, 1350, 1), demoImage(1080, 1350, 2)], data: { caption: 'Sharp where it matters. The new 35mm is built for the street, the studio and everything in between.\n\n#photography #35mm #streetphotography', alt: 'A camera with a 35mm lens on a concrete surface.' } });
@@ -376,48 +376,42 @@ function card(p) {
       h('div', { class: 'd' }, h('span', null, p.publish_date ? fmtDay(p.publish_date) + (p.publish_time ? ' ' + p.publish_time : '') : 'No date'), n ? h('span', null, n + (n === 1 ? ' comment' : ' comments')) : null, bad ? h('span', null, '▲ ' + bad + (bad === 1 ? ' issue' : ' issues')) : null),
       statusEl(p.status)));
 }
-function newPost(slot) {
-  api.savePost({ client_id: S.client.id, week: S.week, slot: slot, publish_date: null, publish_time: '', platform: 'meta', kind: 'organic', placement: slot != null && /reel/i.test(S.client.slots[slot]) ? 'reels' : 'feed', title: '', data: {}, media: [], notes: '', status: 'draft' })
+function newPost() {
+  api.savePost({ client_id: S.client.id, week: S.week, slot: null, publish_date: null, publish_time: '', platform: 'meta', kind: 'organic', placement: 'feed', title: '', data: {}, media: [], notes: '', status: 'draft' })
     .then(function (p) { S.posts.push(p); editor(p); }).catch(fail);
 }
 function planner() {
   if (!S.clients.length) return show(topBar(), h('div', { class: 'empty' }, h('h2', null, 'Add your first client'), h('p', null, 'Each client gets a weekly plan and a private link for approvals.'), h('button', { class: 'btn primary', onclick: function () { clientDialog(null); } }, 'New client')));
-  const slots = S.client.slots || [], inSlot = function (i) { return S.posts.filter(function (p) { return p.slot === i; }); };
-  const extras = S.posts.filter(function (p) { return p.slot == null || p.slot >= slots.length; });
+  const goal = (S.client.slots || []).length || 1;
+  const posts = S.posts.slice().sort(function (a, b) { return (a.publish_date || '9999').localeCompare(b.publish_date || '9999') || String(a.created_at).localeCompare(String(b.created_at)); });
   const count = function (s) { return S.posts.filter(function (p) { return p.status === s; }).length; };
-  const filled = slots.filter(function (x, i) { return inSlot(i).length; }).length;
   const stat = function (w) {
-    const rows = S.stats.filter(function (r) { return r.week === w; }), n = slots.length;
-    const done = slots.filter(function (x, i) { return rows.some(function (r) { return r.slot === i; }); }).length;
-    const mark = rows.some(function (r) { return r.status === 'changes_requested'; }) ? '!' : (done === n && rows.every(function (r) { return r.status === 'approved' || r.status === 'published'; }) ? '✓' : '');
-    return { line: done + ' of ' + n + ' planned', mark: mark };
+    const rows = S.stats.filter(function (r) { return r.week === w; });
+    const mark = rows.some(function (r) { return r.status === 'changes_requested'; }) ? '!' : (rows.length >= goal && rows.every(function (r) { return r.status === 'approved' || r.status === 'published'; }) ? '✓' : '');
+    return { line: rows.length + ' of ' + goal + ' planned', mark: mark };
   };
+  const cells = posts.map(card);
+  for (let i = posts.length; i < goal; i++) cells.push(h('button', { class: 'add', onclick: newPost }, h('div', null, h('span', null, '+'), h('div', null, 'Add post'))));
   show(topBar(),
     h('div', { class: 'page' },
       weekHead(S.week, function (w) { S.week = w; loadWeek(); }, stat),
-      h('div', { class: 'summary' }, h('span', null, h('b', null, filled + ' of ' + slots.length), ' planned'), h('span', null, h('b', null, count('in_review')), ' in review'), h('span', null, h('b', null, count('changes_requested')), ' changes requested'), h('span', null, h('b', null, count('approved') + count('published')), ' approved')),
-      h('div', { class: 'slots' }, slots.map(function (name, i) {
-        const ps = inSlot(i);
-        return h('section', { class: 'slot' }, h('header', null, h('span', { class: 'n' }, i + 1), h('h3', null, name)),
-          h('div', { class: 'body' }, ps.map(card), ps.length ? null : h('button', { class: 'add', onclick: function () { newPost(i); } }, h('div', null, h('span', null, '+'), h('div', null, 'Add post')))));
-      })),
-      h('div', { class: 'extras' }, extras.length ? h('div', { class: 'slots', style: { marginBottom: '12px' } }, extras.map(function (p) { return h('section', { class: 'slot' }, h('header', null, h('h3', null, 'Extra')), h('div', { class: 'body' }, card(p))); })) : null,
-        h('button', { class: 'add thin', onclick: function () { newPost(null); } }, '+ Add an extra post this week'))));
+      h('div', { class: 'summary' }, h('span', null, h('b', null, posts.length + ' of ' + goal), ' planned'), h('span', null, h('b', null, count('in_review')), ' in review'), h('span', null, h('b', null, count('changes_requested')), ' changes requested'), h('span', null, h('b', null, count('approved') + count('published')), ' approved')),
+      h('div', { class: 'cards' }, cells),
+      posts.length >= goal ? h('div', { class: 'extras' }, h('button', { class: 'add thin', onclick: newPost }, '+ Add another post')) : null));
 }
 
 /* ---------- admin: client settings ---------- */
 function clientDialog(c) {
-  const isNew = !c; c = c ? clone(c) : { name: '', handle: '', slots: ['Product', 'Repost', 'Reel', 'Open'] };
+  const isNew = !c; c = c ? clone(c) : { name: '', handle: '', slots: ['', '', '', ''] };
   const name = h('input', { type: 'text', value: c.name, placeholder: 'Client name' }), handle = h('input', { type: 'text', value: c.handle, placeholder: 'instagram_username' });
-  const slots = h('textarea', { rows: 5 }); slots.value = c.slots.join('\n');
+  const slots = h('input', { type: 'number', min: '1', max: '14', step: '1', value: String(c.slots.length || 4), style: { width: '90px' } });
   const body = [h('div', { class: 'field' }, h('span', { class: 'label' }, 'Client name'), name),
     h('div', { class: 'field' }, h('span', { class: 'label' }, 'Instagram username'), handle, h('p', { class: 'help' }, 'Shown in the previews.')),
-    h('div', { class: 'field' }, h('span', { class: 'label' }, 'Posts per week'), slots, h('p', { class: 'help' }, 'One line per post. Each line becomes a column in the week.'))];
+    h('div', { class: 'field' }, h('span', { class: 'label' }, 'Posts per week'), slots, h('p', { class: 'help' }, 'Your weekly goal. You can always add more or fewer.'))];
   if (!isNew) body.push(h('div', { class: 'field' }, h('span', { class: 'label' }, 'Client link'), h('div', { class: 'linkrow' }, h('input', { type: 'text', value: clientLink(c), readonly: true, onfocus: function (e) { e.target.select(); } }), h('button', { class: 'btn', onclick: function () { copy(clientLink(c), 'Client link'); } }, 'Copy')), h('p', { class: 'help' }, 'Anyone with this link can view, approve and comment. Drafts are never shown.')));
   const save = function (close) {
-    c.name = name.value.trim(); c.handle = handle.value.trim().replace(/^@/, ''); c.slots = slots.value.split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
+    c.name = name.value.trim(); c.handle = handle.value.trim().replace(/^@/, ''); c.slots = Array(Math.max(1, Math.min(14, parseInt(slots.value, 10) || 4))).fill('');
     if (!c.name) { toast('Add a client name'); return false; }
-    if (!c.slots.length) { toast('Add at least one post per week'); return false; }
     api.saveClient(c).then(function (saved) { return api.listClients().then(function (list) { S.clients = list; S.client = list.find(function (x) { return x.id === saved.id; }) || list[0] || null; if (S.client) localStorage.setItem('smp-client', S.client.id); close(); return loadWeek(); }); }).catch(fail);
     return false;
   };
@@ -455,11 +449,8 @@ function editor(post) {
   const date = h('input', { type: 'date', value: post.publish_date || '' });
   date.addEventListener('change', function () { post.publish_date = date.value || null; if (date.value && monday(parse(date.value)) !== post.week) { post.week = monday(parse(date.value)); S.week = post.week; toast('Moved to week ' + isoWeek(post.week)); } touch(); });
   const time = h('input', { type: 'time', value: post.publish_time || '' }); time.addEventListener('change', function () { post.publish_time = time.value; touch(); });
-  const slotSel = h('select', { onchange: function (e) { post.slot = e.target.value === '' ? null : +e.target.value; touch(); } }, client.slots.map(function (s, i) { return h('option', { value: i }, (i + 1) + '. ' + s); }), h('option', { value: '' }, 'Extra'));
-  slotSel.value = post.slot == null || post.slot >= client.slots.length ? '' : String(post.slot);
   const step1 = [seg('Type', 'kind', [['organic', 'Organic post'], ['ad', 'Ad']]), seg('Placement', 'placement', [['feed', 'Feed'], ['stories', 'Stories'], ['reels', 'Reels']]),
-    h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { class: 'label' }, 'Publish date'), date), h('label', { class: 'field' }, h('span', { class: 'label' }, 'Time'), time)),
-    h('label', { class: 'field' }, h('span', { class: 'label' }, 'Position in the week'), slotSel)];
+    h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { class: 'label' }, 'Publish date'), date), h('label', { class: 'field' }, h('span', { class: 'label' }, 'Time'), time))];
 
   /* step 2 */
   const P = SPEC.placements[post.placement], isVideo = post.placement === 'reels';
@@ -567,7 +558,7 @@ function clientView() {
     return h('article', { class: 'cl-post', id: 'p-' + p.id },
       h('div', { class: 'cl-l' }, previewPane(p, c)),
       h('div', { class: 'cl-r' },
-        h('div', { class: 'cl-top' }, h('h2', null, p.title || (p.slot != null && c.slots[p.slot]) || 'Post'), statusEl(p.status)),
+        h('div', { class: 'cl-top' }, h('h2', null, p.title || 'Post'), statusEl(p.status)),
         h('div', { class: 'cl-facts' }, h('span', null, (ad ? 'Ad · ' : 'Organic post · ') + SPEC.placements[p.placement].label), h('span', null, p.publish_date ? 'Publishes ' + fmtDay(p.publish_date) + (p.publish_time ? ' at ' + p.publish_time : '') : 'Publish date not set')),
         h('div', { class: 'copyblock' }, copyEls),
         p.status === 'approved' || p.status === 'published' ? h('p', { class: 'approvedline' }, '✓ Approved' + (p.approved_by ? ' by ' + p.approved_by : '') + (p.approved_at ? ', ' + fmtStamp(p.approved_at) : '')) : null,
