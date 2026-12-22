@@ -17,6 +17,8 @@ const SPEC = {
     reels: { label: 'Reels', rec: '1080 × 1920 px (9:16)', ratios: { organic: [['9:16', 0.5625]], ad: [['9:16', 0.5625]] } }
   },
   carousel: { ad: 10, organic: 20 },
+  /* Video, from Meta's Ads Guide and publishing docs, checked 2026-12-22. Lengths in seconds. */
+  video: { maxBytes: 4 * 1073741824, minWidth: 500, recWidth: 1080, minLength: 3, fps: [23, 60], storyCard: { ad: 15, organic: 60 }, reelsMax: { ad: 900, organic: 1200 }, reelsReach: 180, feedMax: { ad: 3600, organic: 14400 }, mentions: 20 },
   text: {
     caption: 2200, fold: 125, hashtags: 5, hashtagsMax: 30, alt: 1000,
     ad: { feed: { primary: 125, headline: 40, description: 30 }, stories: { primary: 125, headline: 40, description: 30 }, reels: { primary: 40, headline: 55, description: 30 } }
@@ -254,11 +256,31 @@ function checks(post) {
     const r = v.w && v.h ? v.w / v.h : 0, near = function (x) { return Math.abs(r - x) / x <= SPEC.tolerance; }, fits = !r || (slot === 'vertical' ? near(0.5625) : feedRatios.some(function (x) { return near(x[1]); }));
     push('format', fits ? 'ok' : 'fail', 'Video: ' + v.name + (r ? ', ' + v.w + ' × ' + v.h + ' px, ' + ratioName(r) : '') + (v.dur ? ', ' + Math.round(v.dur) + ' s' : '') + (v.bytes ? ', ' + mb(v.bytes) : '') + (fits ? '.' : '. This format needs ' + (slot === 'vertical' ? '9:16.' : feedNames + '.')), slot);
   };
+  const mins = function (sec) { return sec >= 120 ? Math.round(sec / 60) + ' minutes' : Math.round(sec) + ' s'; };
+  const videoNotes = function (slot, v) {
+    const V = SPEC.video, k = post.kind, n = v.name, len = v.dur ? Math.round(v.dur) + ' s' : '';
+    if (!(v.w && v.h)) { push('format', 'warn', n + ' is not measured. Check format, length and file size by hand.', slot); return; }
+    if (v.w < V.minWidth) push('format', 'fail', n + ' is ' + v.w + ' px wide. Minimum is ' + V.minWidth + ' px.', slot);
+    else if (v.w < V.recWidth) push('format', 'warn', n + ' is ' + v.w + ' px wide. Recommended is at least ' + V.recWidth + ' px.', slot);
+    if (v.bytes > V.maxBytes) push('format', 'fail', n + ' is ' + (v.bytes / 1073741824).toFixed(1) + ' GB. Maximum is 4 GB.', slot);
+    if (/\.[a-z0-9]{2,4}$/i.test(n) && !/\.(mp4|mov)$/i.test(n)) push('format', 'warn', n + ' is not MP4 or MOV. Meta recommends MP4 or MOV with H.264 video and AAC sound.', slot);
+    if (v.fps && (v.fps < V.fps[0] || v.fps > V.fps[1])) push('format', 'warn', n + ' is ' + Math.round(v.fps) + ' fps. Keep it between ' + V.fps[0] + ' and ' + V.fps[1] + ' fps.', slot);
+    if (!v.dur) return;
+    if (v.dur < V.minLength) push('format', 'warn', 'The video is ' + len + '. Meta’s publishing tools need at least ' + V.minLength + ' s.', slot);
+    if (slot === 'vertical') {
+      if (pls.indexOf('stories') >= 0 && v.dur > V.storyCard[k]) push('format', 'warn', 'Stories: the video is ' + len + '. ' + (ad ? 'Story ads longer than about 15 s are split into cards with “Keep watching”.' : 'Instagram splits Stories into 60 s clips.'), slot);
+      if (hasReels && v.dur > V.reelsMax[k]) push('format', 'fail', 'Reels: the video is ' + mins(v.dur) + '. Maximum is ' + mins(V.reelsMax[k]) + '.', slot);
+      else if (hasReels && !ad && v.dur > V.reelsReach) push('format', 'warn', 'Reels: the video is ' + mins(v.dur) + '. Reels over 3 minutes are not recommended to people who do not follow the account.', slot);
+    } else {
+      if (v.dur > V.feedMax[k]) push('format', 'fail', 'The video is ' + mins(v.dur) + '. Maximum in Feed is ' + mins(V.feedMax[k]) + '.', slot);
+      else if (!ad && v.dur > V.reelsReach) push('format', 'warn', 'The video is ' + mins(v.dur) + '. Instagram posts feed videos as Reels, and Reels over 3 minutes are not recommended to people who do not follow the account.', slot);
+    }
+  };
   const fv = vids.filter(function (v) { return videoSlot(v, post) === 'feed'; }), vv = vids.filter(function (v) { return videoSlot(v, post) === 'vertical'; });
   if (hasFeed) {
     const ms = mediaFor(post, 'feed');
     ms.forEach(function (m, i) { fileRows('feed', ms.length > 1 ? 'Image ' + (i + 1) : 'Image', m); });
-    fv.forEach(function (v) { videoRow('feed', v); });
+    fv.forEach(function (v) { videoRow('feed', v); videoNotes('feed', v); });
     if (!ms.length && !fv.length) {
       if (vv.length) push('format', 'info', 'Uses the 9:16 video, shown cropped to 4:5. Add a 4:5 version here for a better fit.', 'feed');
       else push('format', 'fail', 'Empty. Add an image or a video in ' + SPEC.placements.feed.rec + ' or 1080 × 1080 px (1:1).', 'feed');
@@ -270,7 +292,7 @@ function checks(post) {
   if (tall) {
     const ms = mediaFor(post, 'stories');
     if (ms.length) fileRows('vertical', vv.length ? 'Cover image' : 'Image', ms[0]);
-    vv.forEach(function (v) { videoRow('vertical', v); });
+    vv.forEach(function (v) { videoRow('vertical', v); videoNotes('vertical', v); });
     if (!ms.length && !vv.length) push('format', 'fail', 'Empty. Add an image or a video in ' + SPEC.placements.stories.rec + '.', 'vertical');
     else if (hasReels && !vv.length) push('format', 'fail', 'Reels needs a video. Choose one from Frame.io or add a link.', 'vertical');
     else if (hasReels && !ms.length) push('format', 'info', 'No cover image for Reels. The cover is picked from the video when you publish.', 'vertical');
@@ -288,6 +310,8 @@ function checks(post) {
     if (g === 'feed' && !hasFeed) push('format', 'warn', 'Video ' + v.name + ' is a Feed format, but Feed is not selected.', 'other');
     else if (g === 'vertical' && !tall) { if (!(hasFeed && !fv.length)) push('format', 'warn', 'Video ' + v.name + ' is 9:16, but Stories and Reels are not selected.', 'other'); }
   });
+  if (!post.title) push('setup', 'warn', 'The post has no name.');
+  if (!post.publish_date) push('setup', 'warn', 'Publish date is not set.'); else if (!post.publish_time) push('setup', 'info', 'Publish time is not set.');
   if (ad) {
     const L = limits(post), n = (d.primary || '').length;
     if (!d.primary) push('text', 'fail', 'Primary text is missing.'); else if (n > L.primary) push('text', 'warn', 'Primary text is ' + n + ' characters. It may be cut off after ' + L.primary + '.');
@@ -301,6 +325,7 @@ function checks(post) {
     if (!d.caption) push('text', onlyStories ? 'info' : 'warn', onlyStories ? 'Stories have no caption. Add one only as a note to the client.' : 'Caption is missing.');
     else {
       if (d.caption.length > T.caption) push('text', 'fail', 'Caption is ' + d.caption.length + ' characters. Maximum is ' + T.caption + '.');
+      const at = (d.caption.match(/@[\w.]+/g) || []).length; if (at > SPEC.video.mentions) push('text', 'fail', at + ' @mentions. Maximum is ' + SPEC.video.mentions + '.');
       const n = hashtags(d.caption);
       if (n > T.hashtagsMax) push('text', 'fail', n + ' hashtags. Maximum is ' + T.hashtagsMax + '.'); else if (n > T.hashtags) push('text', 'warn', n + ' hashtags. Instagram recommends up to ' + T.hashtags + '.');
     }
@@ -331,7 +356,7 @@ function preview(post, client, o) { // o.view: ig, fb, stories or reels
   const text = ad ? d.primary : d.caption, cta = d.cta && d.cta !== 'No button' ? d.cta : '';
   const tall = P !== 'feed', ratio = tall ? 9 / 16 : (media[0] ? Math.max(0.75, Math.min(1.91, media[0].w / media[0].h)) : 0.8);
   const box = h('div', { class: 'pv-media', style: { aspectRatio: String(ratio) } });
-  if (m) box.appendChild(h('img', { src: m.url, alt: d.alt || '' })); else box.appendChild(h('div', { class: 'ph' }, 'No ' + (tall ? '9:16 ' : '') + 'image yet'));
+  if (m) box.appendChild(h('img', { src: m.url, alt: d.alt || '' })); else box.appendChild(h('div', { class: 'ph' }, 'Nothing in ' + (tall ? '9:16' : 'a Feed format') + ' yet'));
   if (!tall && media.length > 1) {
     box.appendChild(h('span', { class: 'pv-count' }, (idx + 1) + '/' + media.length));
     if (idx > 0) box.appendChild(h('button', { class: 'pv-nav l', 'aria-label': 'Previous image', onclick: function () { o.onIndex(idx - 1); } }, '‹'));
@@ -554,6 +579,7 @@ function videoFacts(file) { // width, height and length, when Frame.io has them.
     if (/width/.test(k) && num(v)) out.w = num(v); else if (/height/.test(k) && num(v)) out.h = num(v);
     else if (/resolution|dimension/.test(k)) { const m = /(\d{2,5})\s*[x×]\s*(\d{2,5})/.exec(typeof v === 'object' ? [v.width, v.height].join('x') : String(v)); if (m) { out.w = +m[1]; out.h = +m[2]; } }
     else if (/^duration|length/.test(k) && num(v)) out.dur = num(v);
+    else if (/frame.?rate|fps/.test(k) && num(v)) out.fps = num(v);
   });
   return out;
 }
@@ -692,8 +718,24 @@ function editor(post) {
   const textList = h('ul', { class: 'checks' }), textWrap = h('div', { class: 'field' }, h('span', { class: 'label' }, 'Text checklist'), textList);
   const drawChecks = function () {
     const all = checks(post), t = all.filter(function (c) { return c.group === 'text'; });
-    drawSlots(all.filter(function (c) { return c.group === 'format'; }));
+    drawSlots(all.filter(function (c) { return c.group === 'format'; })); drawProof(all);
     textList.textContent = ''; add(textList, checkList(t)); textWrap.hidden = !t.length;
+  };
+  const proof = h('div', { class: 'proof' });
+  const drawProof = function (all) {
+    const tallName = placements(post).filter(function (x) { return x !== 'feed'; }).map(function (x) { return SPEC.placements[x].label; }).join(' and ');
+    const where = function (c) { return c.group === 'text' ? 'Text' : c.group === 'setup' ? 'Set up' : c.slot === 'feed' ? 'Feed' : c.slot === 'vertical' ? tallName : 'Not used'; };
+    const line = function (c) { return { level: c.level, text: where(c) + ': ' + c.text }; };
+    const fails = all.filter(function (c) { return c.level === 'fail'; }), notes = all.filter(function (c) { return c.level === 'warn'; }), hand = [], hasVideo = videos(post).length > 0;
+    if (tallName) hand.push('Text and logos sit inside the safe zones. Tick Safe zones in the preview to see them.');
+    if (placements(post).indexOf('feed') >= 0) hand.push('The picture still works in the profile grid crop. Tick Profile grid in the preview.');
+    if (hasVideo) hand.push('The video works without sound, or has captions.', 'Music and footage are cleared for use on Meta.');
+    if (post.kind === 'ad') hand.push('The website URL opens the right page.');
+    proof.textContent = '';
+    add(proof, [h('div', { class: 'verdict ' + (fails.length ? 'fail' : 'ok') }, h('span', { class: 'i' }, fails.length ? '✕' : '✓'), h('b', null, fails.length ? fails.length + (fails.length === 1 ? ' thing to fix before publishing' : ' things to fix before publishing') : 'Nothing missing'), notes.length ? h('span', null, notes.length + (notes.length === 1 ? ' note to read' : ' notes to read')) : null),
+      fails.length || notes.length ? h('ul', { class: 'checks' }, checkList(fails.concat(notes).map(line))) : null,
+      h('div', { class: 'field' }, h('span', { class: 'label' }, 'Check by hand'), h('ul', { class: 'checks hand' }, hand.map(function (t) { return h('li', null, h('span', { class: 'i' }), h('span', null, t)); }))),
+      h('p', { class: 'help' }, 'Checked against Meta’s specifications as of 22 Dec 2026. Text limits are where Meta may cut the text off, not hard stops.')]);
   };
   const rebuild = function () { flush(); editor(post); };
   const pls = placements(post);
@@ -722,7 +764,7 @@ function editor(post) {
       if (!next.length) return toast('Keep at least one placement');
       post.data.placements = ORDER.filter(function (y) { return next.indexOf(y) >= 0; }); post.placement = post.data.placements[0]; rebuild();
     } }, (on ? '✓ ' : '') + SPEC.placements[x].label);
-  })), h('p', { class: 'help' }, 'Choose every placement this post is made for. Each one needs its own image format.'));
+  })), h('p', { class: 'help' }, 'Choose every placement this post is made for. The Media list below shows which formats they need.'));
   const step1 = [kind, where, h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { class: 'label' }, 'Publish date'), date), h('label', { class: 'field' }, h('span', { class: 'label' }, 'Time'), time))];
 
   /* step 2: one row per format the chosen placements need */
@@ -750,7 +792,7 @@ function editor(post) {
   slotList.addEventListener('drop', function (e) { e.preventDefault(); slotList.classList.remove('over'); take(e.dataTransfer.files); });
   const pickFrame = function (slot) {
     const open = function () { framePicker(function (v) {
-      const item = { url: v.url, name: v.name, bytes: v.bytes, w: v.w || 0, h: v.h || 0, dur: v.dur || 0 };
+      const item = { url: v.url, name: v.name, bytes: v.bytes, w: v.w || 0, h: v.h || 0, dur: v.dur || 0, fps: v.fps || 0 };
       const done = function () { addVideo(item, slot); toast('Video linked: ' + v.name); touch(); };
       if (!v.still) return done();
       prepare(new File([v.still], 'still.jpg', { type: v.still.type })).then(function (r) { return api.upload(r, client.id); }).then(function (u) { item.poster = u.url; item.poster_path = u.path; }).catch(function () {}).then(done);
@@ -779,9 +821,9 @@ function editor(post) {
     slotDefs.forEach(function (sd) {
       const mine = rows.filter(function (r) { return r.slot === sd.id; }), imgs = post.media.filter(function (m) { return fit(m, post) === sd.id; }), vs = post.data.videos.filter(function (v) { return videoSlot(v, post) === sd.id; });
       const empty = !imgs.length && !vs.length, bad = mine.some(function (r) { return r.level === 'fail'; }), borrowed = empty && !bad;
-      const state = empty && bad ? 'empty' : bad ? 'fail' : 'ok';
+      const state = empty && bad ? 'blank' : bad ? 'fail' : 'ok', notes = mine.filter(function (r) { return r.level === 'warn'; }).length;
       slotList.appendChild(h('section', { class: 'slot ' + state, 'data-slot': sd.id },
-        h('header', null, h('span', { class: 'i' }, state === 'ok' ? '✓' : state === 'fail' ? '✕' : ''), h('b', null, sd.name), h('span', { class: 'spec' }, sd.spec), h('span', { class: 'st' }, state === 'ok' ? (borrowed ? 'Uses the 9:16 video' : 'Ready') : state === 'fail' ? 'Needs a fix' : 'Empty')),
+        h('header', null, h('span', { class: 'i' }, state === 'ok' ? '✓' : state === 'fail' ? '✕' : ''), h('b', null, sd.name), h('span', { class: 'spec' }, sd.spec), h('span', { class: 'st' }, state === 'ok' ? (borrowed ? 'Uses the 9:16 video' : notes ? 'Ready · ' + notes + (notes === 1 ? ' note' : ' notes') : 'Ready') : state === 'fail' ? 'Needs a fix' : 'Empty')),
         imgs.length || vs.length ? h('div', { class: 'thumbs' }, imgs.map(imageThumb), vs.map(videoThumb)) : null,
         h('ul', { class: 'checks' }, checkList(mine.filter(function (r) { return !(empty && r.level === 'fail'); }))),
         h('div', { class: 'acts' }, h('button', { class: 'btn', type: 'button', onclick: function () { file.click(); } }, busy ? 'Making previews…' : 'Upload image'),
@@ -796,7 +838,7 @@ function editor(post) {
         loose.length || lv.length ? h('div', { class: 'thumbs' }, loose.map(imageThumb), lv.map(videoThumb)) : null, h('ul', { class: 'checks' }, checkList(other))));
     }
   };
-  const step2 = [slotList, file, h('p', { class: 'help' }, 'Images are measured and only a light preview is uploaded. You can also drop image files anywhere on this list, they sort themselves by format. Videos stay on Frame.io.')];
+  const step2 = [slotList, file, h('p', { class: 'help' }, 'One row per format. Images are measured and only a light preview is uploaded. You can also drop image files anywhere on this list, they sort themselves by format. Videos stay on Frame.io.')];
 
   /* step 3 */
   let step3;
@@ -834,7 +876,7 @@ function editor(post) {
   show(h('div', { class: 'bar' }, logo(back), h('button', { class: 'btn', onclick: back }, '‹ Week ' + isoWeek(post.week)), title, statusEl(post.status), post.approved_by ? h('span', { class: 'help' }, 'by ' + post.approved_by) : null, h('span', { class: 'grow' }), saved, del, exp, go),
     h('div', { class: 'editor' }, h('div', { class: 'stage' }, pane),
       h('div', { class: 'side' }, step(1, 'Set up', null, step1), step(2, 'Media', placementNames(post), step2), step(3, 'Text', post.kind === 'ad' ? 'Ad copy' : 'Organic post', step3),
-        step(4, 'Review', null, [h('div', { class: 'field' }, h('span', { class: 'label' }, 'Comments'), thread), h('div', { class: 'compose' }, reply, h('div', { class: 'acts' }, send)), h('label', { class: 'field' }, h('span', { class: 'label' }, 'Internal notes'), notes)]))));
+        step(4, 'Proof', 'Before publishing on Meta', [proof]), step(5, 'Review', null, [h('div', { class: 'field' }, h('span', { class: 'label' }, 'Comments'), thread), h('div', { class: 'compose' }, reply, h('div', { class: 'acts' }, send)), h('label', { class: 'field' }, h('span', { class: 'label' }, 'Internal notes'), notes)]))));
   drawThumbs(); drawChecks(); drawThread();
 }
 
