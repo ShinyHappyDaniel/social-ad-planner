@@ -995,3 +995,25 @@ if (TOKEN) clientView();
 else if (fioBack) fio.finish(fioBack).then(function () { toast('Frame.io connected'); }, fail).then(bootAdmin);
 else bootAdmin();
 })();
+
+/* Tell the person when a newer version is published. Browsers keep the page for a while, so an open or cached tab can lag behind. */
+(function () {
+  const mine = Number((((document.currentScript || {}).src || '').match(/[?&]v=(\d+)/) || [])[1]);
+  if (!mine) return;
+  let shown = false;
+  const check = function () {
+    if (shown || document.hidden) return;
+    fetch('index.html?_=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (t) {
+      const live = Number((t.match(/app\.js\?v=(\d+)/) || [])[1]);
+      if (!live || live <= mine || shown) return;
+      shown = true;
+      const bar = document.createElement('div'); bar.className = 'newver'; bar.setAttribute('role', 'status');
+      const txt = document.createElement('span'); txt.textContent = 'A newer version of this page is available.';
+      const btn = document.createElement('button'); btn.className = 'btn primary'; btn.type = 'button'; btn.textContent = 'Reload';
+      btn.onclick = function () { const u = new URL(location.href); u.searchParams.set('_', String(Date.now())); location.replace(u.toString()); };
+      bar.appendChild(txt); bar.appendChild(btn); document.body.appendChild(bar);
+    }).catch(function () {});
+  };
+  setTimeout(check, 1500); setInterval(check, 5 * 60 * 1000);
+  document.addEventListener('visibilitychange', check);
+})();

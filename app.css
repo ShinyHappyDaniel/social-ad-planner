@@ -359,3 +359,4 @@ select { appearance: none; padding-right: 26px; background-image: linear-gradien
 .sug .acts { display: flex; gap: 8px; flex-wrap: wrap; }
 .copyblock textarea, .copyblock input[type=text] { width: 100%; }
 @media (max-width: 560px) { .sug-2 { grid-template-columns: 1fr; } }
+.newver { position: fixed; left: 50%; top: 56px; transform: translateX(-50%); z-index: 45; display: flex; align-items: center; gap: 12px; background: #ededed; color: #111; padding: 8px 10px 8px 14px; border-radius: var(--r); font-weight: 600; box-shadow: 0 6px 24px rgba(0,0,0,.5); max-width: calc(100vw - 24px); }
