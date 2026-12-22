@@ -271,3 +271,6 @@ select { appearance: none; padding-right: 26px; background-image: linear-gradien
 .fio-row img, .fio-row .ic { width: 44px; height: 30px; object-fit: cover; border-radius: 2px; background: var(--well); display: grid; place-items: center; color: var(--muted); }
 .fio-row .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fio-row .mt { color: var(--muted); font-size: 12px; white-space: nowrap; }
+
+.login [hidden] { display: none; }
+.login .copy { justify-self: start; }

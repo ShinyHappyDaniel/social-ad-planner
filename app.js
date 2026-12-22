@@ -153,6 +153,7 @@ function liveStore() {
         return sb.from('smp_users').select('email,name').eq('email', String(s.user.email).toLowerCase()).maybeSingle().then(function (q) { return q.data ? q.data : { denied: true, email: s.user.email }; });
       });
     },
+    loginPassword: function (email, password) { return sb.auth.signInWithPassword({ email: email, password: password }).then(un); },
     login: function (email) { return sb.auth.signInWithOtp({ email: email, options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: true } }).then(un); },
     logout: function () { sb.auth.signOut().then(function () { location.reload(); }); },
     listClients: function () { return sb.from('smp_clients').select('*').eq('archived', false).order('name').then(un); },
@@ -758,9 +759,15 @@ function editor(post) {
 /* ---------- admin: boot ---------- */
 function loginView(msg) {
   const email = h('input', { type: 'email', placeholder: 'you@agency.com', autocomplete: 'email', 'aria-label': 'Email' });
+  const pass = h('input', { type: 'password', placeholder: 'Password', autocomplete: 'current-password', 'aria-label': 'Password', hidden: true });
   const note = h('p', { class: 'help' }, msg || 'We email you a link. No password needed.');
-  const form = h('form', { class: 'login', onsubmit: function (e) { e.preventDefault(); const v = email.value.trim().toLowerCase(); if (!v) return; note.textContent = 'Sending…'; api.login(v).then(function () { note.textContent = 'Check your inbox for the login link.'; }).catch(function (er) { note.textContent = er.message; }); } },
-    h('h1', null, 'SoMe Planner'), email, h('button', { class: 'btn primary', type: 'submit' }, 'Email me a login link'), note);
+  const go = h('button', { class: 'btn primary', type: 'submit' }, 'Email me a login link');
+  const swap = h('button', { class: 'copy', type: 'button', onclick: function () { pass.hidden = !pass.hidden; go.textContent = pass.hidden ? 'Email me a login link' : 'Log in'; swap.textContent = pass.hidden ? 'Log in with a password instead' : 'Email me a login link instead'; note.textContent = pass.hidden ? 'We email you a link. No password needed.' : 'Use the password set for you in Supabase.'; if (!pass.hidden) pass.focus(); } }, 'Log in with a password instead');
+  const form = h('form', { class: 'login', onsubmit: function (e) {
+    e.preventDefault(); const v = email.value.trim().toLowerCase(); if (!v) return;
+    if (!pass.hidden) { if (!pass.value) return; note.textContent = 'Logging in…'; api.loginPassword(v, pass.value).catch(function (er) { note.textContent = /invalid/i.test(er.message) ? 'Wrong email or password.' : er.message; }); return; }
+    note.textContent = 'Sending…'; api.login(v).then(function () { note.textContent = 'Check your inbox for the login link.'; }).catch(function (er) { note.textContent = /rate limit/i.test(er.message) ? 'Too many login emails right now. Try again in an hour, or log in with a password.' : er.message; });
+  } }, h('h1', null, 'SoMe Planner'), email, pass, go, note, swap);
   show(form);
 }
 let reopen = fioBack ? fioBack.post : ''; // the post to return to after the Adobe login
