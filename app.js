@@ -98,6 +98,14 @@ function dialog(title, body, buttons) {
 }
 function confirmBox(title, text, yes, run) { dialog(title, h('p', null, text), [{ label: 'Cancel' }, { label: yes, cls: 'primary', run: function () { run(); } }]); }
 function logo(run) { return h('button', { class: 'logo', type: 'button', title: 'Back to the overview', 'aria-label': 'Shiny Happy People, back to the overview', onclick: run }, h('img', { src: 'shp-logo-white.svg', alt: 'Shiny Happy People' })); }
+const SUG = { caption: 'Caption', alt: 'Alt text', credit: 'Photo credit', primary: 'Primary text', headline: 'Headline', description: 'Description' };
+function sugEl(m, acts) {
+  const g = m.suggestion, st = g.state || 'open';
+  return h('div', { class: 'sug ' + st },
+    Object.keys(g.fields || {}).map(function (k) { const f = g.fields[k]; return h('div', { class: 'sug-f' }, h('span', { class: 'label' }, SUG[k] || k), h('div', { class: 'sug-2' }, h('div', { class: 'was' }, h('span', { class: 'cap' }, 'Now'), h('p', null, f.from || '(empty)')), h('div', { class: 'new' }, h('span', { class: 'cap' }, 'Suggested'), h('p', null, f.to || '(empty)')))); }),
+    st === 'open' ? (acts || h('p', { class: 'sug-s' }, 'Waiting for the agency.')) : h('p', { class: 'sug-s' }, st === 'used' ? '✓ The suggested text is now used.' : 'Not used.'));
+}
+function msgEl(m, acts) { return h('div', { class: 'msg ' + m.role }, h('div', { class: 'who' }, h('b', null, m.author), ' · ' + fmtStamp(m.created_at)), m.suggestion ? [h('p', null, 'Suggested new text'), sugEl(m, acts)] : h('p', null, m.body)); }
 function statusEl(s) { return h('span', { class: 'status ' + s }, h('span', { class: 'dot' }, STATUS[s][1]), STATUS[s][0]); }
 
 /* ---------- data: demo backend (localStorage) ---------- */
@@ -139,6 +147,8 @@ function demoStore() {
     logout: function () { localStorage.removeItem('smp-demo'); location.reload(); },
     clientGet: function (t) { const c = byToken(t); if (!c) return ok(null); const ps = db.posts.filter(function (p) { return p.client_id === c.id && p.status !== 'draft'; }).map(function (p) { p = clone(p); delete p.notes; return p; }); const ids = ps.map(function (p) { return p.id; }); return ok({ client: { name: c.name, handle: c.handle, slots: c.slots }, posts: ps, comments: db.comments.filter(function (m) { return ids.indexOf(m.post_id) >= 0; }) }); },
     clientApprove: function (t, pid, name) { const p = db.posts.find(function (x) { return x.id === pid; }); p.status = 'approved'; p.approved_by = name; p.approved_at = new Date().toISOString(); save(); return ok(); },
+    clientSuggest: function (t, pid, name, fields) { const p = db.posts.find(function (x) { return x.id === pid; }), ch = {}; Object.keys(fields).forEach(function (k) { const from = (p.data || {})[k] || '', to = fields[k] || ''; if (from !== to) ch[k] = { from: from, to: to }; }); if (!Object.keys(ch).length) return Promise.reject(new Error('nothing changed')); db.comments.push({ id: uid(), post_id: pid, created_at: new Date().toISOString(), author: name, role: 'client', body: 'Suggested new text', suggestion: { state: 'open', fields: ch } }); if (p.status === 'in_review' || p.status === 'approved') { p.status = 'changes_requested'; p.approved_by = null; p.approved_at = null; } save(); return ok(); },
+    resolveSuggestion: function (c, state) { const m = db.comments.find(function (x) { return x.id === c.id; }); m.suggestion = Object.assign({}, m.suggestion, { state: state }); save(); return ok(clone(m)); },
     clientComment: function (t, pid, name, body, req) { db.comments.push({ id: uid(), post_id: pid, created_at: new Date().toISOString(), author: name, role: 'client', body: body }); const p = db.posts.find(function (x) { return x.id === pid; }); if (req) { p.status = 'changes_requested'; p.approved_by = null; p.approved_at = null; } save(); return ok(); }
   };
 }
@@ -175,6 +185,8 @@ function liveStore() {
     removeFiles: function (paths) { paths = (paths || []).filter(Boolean); return paths.length ? sb.storage.from(CFG.bucket).remove(paths).then(function () {}) : Promise.resolve(); },
     clientGet: function (t) { return sb.rpc('smp_client_get', { p_token: t }).then(un); },
     clientApprove: function (t, pid, name) { return sb.rpc('smp_client_approve', { p_token: t, p_post: pid, p_name: name }).then(un); },
+    clientSuggest: function (t, pid, name, fields) { return sb.rpc('smp_client_suggest', { p_token: t, p_post: pid, p_name: name, p_fields: fields }).then(un); },
+    resolveSuggestion: function (c, state) { return sb.from('smp_comments').update({ suggestion: Object.assign({}, c.suggestion, { state: state }) }).eq('id', c.id).select().single().then(un); },
     clientComment: function (t, pid, name, body, req) { return sb.rpc('smp_client_comment', { p_token: t, p_post: pid, p_name: name, p_body: body, p_request: !!req }).then(un); }
   };
 }
@@ -857,7 +869,11 @@ function editor(post) {
   /* step 4 */
   const notes = h('textarea', { rows: 3, placeholder: 'Only you can see this.' }); notes.value = post.notes || ''; notes.addEventListener('input', function () { post.notes = notes.value; touch(); });
   const thread = h('div', { class: 'thread' });
-  const drawThread = function () { thread.textContent = ''; const list = S.comments.filter(function (c) { return c.post_id === post.id; }); if (!list.length) thread.appendChild(h('p', { class: 'help' }, 'No comments yet.')); list.forEach(function (c) { thread.appendChild(h('div', { class: 'msg ' + c.role }, h('div', { class: 'who' }, h('b', null, c.author), ' · ' + fmtStamp(c.created_at)), h('p', null, c.body))); }); };
+  const drawThread = function () { thread.textContent = ''; const list = S.comments.filter(function (c) { return c.post_id === post.id; }); if (!list.length) thread.appendChild(h('p', { class: 'help' }, 'No comments yet.')); list.forEach(function (c) { thread.appendChild(msgEl(c, c.suggestion && (c.suggestion.state || 'open') === 'open' ? h('div', { class: 'acts' }, h('button', { class: 'btn primary', onclick: function () { settle(c, 'used'); } }, 'Use this text'), h('button', { class: 'btn ghost', onclick: function () { settle(c, 'dismissed'); } }, 'Dismiss')) : null)); }); };
+  const settle = function (c, state) {
+    if (state === 'used') Object.keys(c.suggestion.fields).forEach(function (k) { post.data[k] = c.suggestion.fields[k].to; });
+    (state === 'used' ? flush() : saving).then(function () { return api.resolveSuggestion(c, state); }).then(function (r) { const i = S.comments.findIndex(function (x) { return x.id === c.id; }); if (i >= 0) S.comments[i] = r; toast(state === 'used' ? 'Text replaced. Send for review again when you are ready.' : 'Suggestion dismissed'); editor(post); }).catch(fail);
+  };
   const reply = h('textarea', { rows: 2, placeholder: 'Reply to the client…' });
   const send = h('button', { class: 'btn', onclick: function () { const t = reply.value.trim(); if (!t) return; api.addComment(post.id, (S.me && S.me.name) || 'Agency', t).then(function (c) { S.comments.push(c); reply.value = ''; drawThread(); }).catch(fail); } }, 'Send reply');
 
@@ -921,6 +937,21 @@ function clientView() {
     const block = function (label, v) { return v ? h('div', null, h('span', { class: 'label' }, label), h('div', { class: 'v' }, v)) : null; };
     const copyEls = ad ? [block('Primary text', d.primary), block('Headline', d.headline), block('Description', d.description), block('Call to action', d.cta), block('Website URL', d.url)] : [block('Caption', d.caption), block('Alt text', d.alt), block('Photo credit', d.credit)];
     const list = data.comments.filter(function (m) { return m.post_id === p.id; });
+    const keys = (ad ? ['primary', 'headline', 'description'] : ['caption', 'alt', 'credit']), canEdit = p.status === 'in_review' || p.status === 'changes_requested' || p.status === 'approved';
+    const copyBox = h('div', { class: 'copyblock' });
+    const showCopy = function () { copyBox.textContent = ''; add(copyBox, [copyEls, canEdit ? h('div', null, h('button', { class: 'btn', onclick: editCopy }, 'Suggest text changes'), h('p', { class: 'help' }, 'Edit the text yourself. The agency sees your version next to theirs.')) : null]); };
+    const editCopy = function () {
+      const ins = {}; copyBox.textContent = '';
+      add(copyBox, [keys.map(function (k) { const long = k === 'caption' || k === 'primary' || k === 'alt'; const el = long ? h('textarea', { rows: k === 'alt' ? 3 : 9 }) : h('input', { type: 'text' }); el.value = d[k] || ''; ins[k] = el; return h('label', { class: 'field' }, h('span', { class: 'label' }, SUG[k]), el); }),
+        h('div', { class: 'decide' }, h('button', { class: 'btn primary', onclick: function () {
+          const f = {}; keys.forEach(function (k) { if (ins[k].value.trim() !== (d[k] || '').trim()) f[k] = ins[k].value.trim(); });
+          if (!Object.keys(f).length) { toast('Nothing is changed yet'); return; }
+          askName(function () { api.clientSuggest(TOKEN, p.id, name, f).then(function () { toast('Suggestion sent'); return reload(); }).catch(fail); });
+        } }, 'Send suggestion'), h('button', { class: 'btn ghost', onclick: showCopy }, 'Cancel')),
+        h('p', { class: 'help' }, 'Nothing changes in the post until the agency accepts your suggestion.')]);
+      ins[keys[0]].focus();
+    };
+    showCopy();
     const box = h('textarea', { rows: 2, placeholder: 'Write a comment…', maxlength: '2000', 'aria-label': 'Comment' });
     const sendC = function (req) { const t = box.value.trim(); if (!t) { toast(req ? 'Describe what should change' : 'Write a comment first'); box.focus(); return; } askName(function () { api.clientComment(TOKEN, p.id, name, t, req).then(function () { toast(req ? 'Changes requested' : 'Comment sent'); return reload(); }).catch(fail); }); };
     const approve = function () { askName(function () { api.clientApprove(TOKEN, p.id, name).then(function () { toast('Approved'); return reload(); }).catch(fail); }); };
@@ -930,9 +961,9 @@ function clientView() {
       h('div', { class: 'cl-r' },
         h('div', { class: 'cl-top' }, h('h2', null, p.title || 'Post'), statusEl(p.status)),
         h('div', { class: 'cl-facts' }, h('span', null, (ad ? 'Ad · ' : 'Organic post · ') + placementNames(p) + (videos(p).length && placements(p).indexOf('reels') < 0 ? ' · Video' : '')), h('span', null, p.publish_date ? 'Publishes ' + fmtDay(p.publish_date) + (p.publish_time ? ' at ' + p.publish_time : '') : 'Publish date not set')),
-        h('div', { class: 'copyblock' }, copyEls),
+        copyBox,
         p.status === 'approved' || p.status === 'published' ? h('p', { class: 'approvedline' }, '✓ Approved' + (p.approved_by ? ' by ' + p.approved_by : '') + (p.approved_at ? ', ' + fmtStamp(p.approved_at) : '')) : null,
-        list.length ? h('div', { class: 'thread' }, list.map(function (m) { return h('div', { class: 'msg ' + m.role }, h('div', { class: 'who' }, h('b', null, m.author), ' · ' + fmtStamp(m.created_at)), h('p', null, m.body)); })) : null,
+        list.length ? h('div', { class: 'thread' }, list.map(function (m) { return msgEl(m); })) : null,
         p.status === 'published' ? null : h('div', { class: 'compose' }, box, h('div', { class: 'decide' },
           open ? h('button', { class: 'btn primary', onclick: approve }, '✓ Approve') : null,
           h('button', { class: 'btn', onclick: function () { sendC(true); } }, 'Request changes'),

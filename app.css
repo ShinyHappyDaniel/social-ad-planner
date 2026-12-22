@@ -344,3 +344,18 @@ select { appearance: none; padding-right: 26px; background-image: linear-gradien
 }
 .next { color: var(--muted); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; margin-left: 6px; }
 @media (max-width: 900px) { .next { display: none; } }
+
+/* text suggestions from the client */
+.sug { display: grid; gap: 10px; margin-top: 8px; }
+.sug-f { display: grid; gap: 4px; }
+.sug-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.sug-2 > div { background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--r); padding: 6px 8px; min-width: 0; }
+.sug-2 .new { border-color: var(--wait); }
+.sug.used .sug-2 .new { border-color: var(--good); }
+.sug.dismissed .sug-2 .new { border-color: var(--line-2); opacity: .7; }
+.sug .cap { display: block; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 2px; }
+.sug .was p { color: var(--muted); }
+.sug-s { color: var(--muted); font-size: 12px; }
+.sug .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.copyblock textarea, .copyblock input[type=text] { width: 100%; }
+@media (max-width: 560px) { .sug-2 { grid-template-columns: 1fr; } }
