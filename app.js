@@ -436,8 +436,9 @@ function editor(post) {
   const field = function (label, key, o) {
     o = o || {};
     const count = o.limit ? h('span', { class: 'count' }) : null;
-    const upd = function () { if (!count) return; const n = (post.data[key] || '').length; count.textContent = n + ' / ' + o.limit; count.className = 'count' + (n > o.limit ? ' over' : ''); };
-    const input = o.rows ? h('textarea', { rows: o.rows, placeholder: o.placeholder || '' }) : h('input', { type: o.type || 'text', placeholder: o.placeholder || '' });
+    const upd = function () { if (!count) return; const n = (post.data[key] || '').length, left = o.limit - n; count.textContent = n + ' of max ' + o.limit + ' characters' + (left < 0 ? ', ' + (-left) + ' too many' : ', ' + left + ' left'); count.className = 'count' + (left < 0 ? ' over' : ''); };
+    const ph = o.placeholder || (o.limit ? 'Max ' + o.limit + ' characters' : '');
+    const input = o.rows ? h('textarea', { rows: o.rows, placeholder: ph }) : h('input', { type: o.type || 'text', placeholder: ph });
     input.value = post.data[key] || '';
     input.addEventListener('input', function () { post.data[key] = input.value; upd(); touch(); });
     upd();
