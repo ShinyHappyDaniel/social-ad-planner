@@ -732,7 +732,7 @@ function editor(post) {
     if (hasVideo) hand.push('The video works without sound, or has captions.', 'Music and footage are cleared for use on Meta.');
     if (post.kind === 'ad') hand.push('The website URL opens the right page.');
     proof.textContent = '';
-    add(proof, [h('div', { class: 'verdict ' + (fails.length ? 'fail' : 'ok') }, h('span', { class: 'i' }, fails.length ? '✕' : '✓'), h('b', null, fails.length ? fails.length + (fails.length === 1 ? ' thing to fix before publishing' : ' things to fix before publishing') : 'Nothing missing'), notes.length ? h('span', null, notes.length + (notes.length === 1 ? ' note to read' : ' notes to read')) : null),
+    add(proof, [h('div', { class: 'verdict ' + (fails.length ? 'fail' : 'ok') }, h('span', { class: 'i' }, fails.length ? '✕' : '✓'), h('b', null, fails.length ? fails.length + (fails.length === 1 ? ' thing to fix before publishing' : ' things to fix before publishing') : 'No media missing'), notes.length ? h('span', null, notes.length + (notes.length === 1 ? ' note to read' : ' notes to read')) : null),
       fails.length || notes.length ? h('ul', { class: 'checks' }, checkList(fails.concat(notes).map(line))) : null,
       h('div', { class: 'field' }, h('span', { class: 'label' }, 'Check by hand'), h('ul', { class: 'checks hand' }, hand.map(function (t) { return h('li', null, h('span', { class: 'i' }), h('span', null, t)); }))),
       h('p', { class: 'help' }, 'Checked against Meta’s specifications as of 22 Dec 2026. Text limits are where Meta may cut the text off, not hard stops.')]);
