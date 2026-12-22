@@ -340,22 +340,25 @@ function preview(post, client, o) { // o.view: ig, fb, stories or reels
     h('div', { class: 'pv-acts' }, svg(IC.heart), svg(IC.comment), svg(IC.send), h('span', { class: 'sp' }, svg(IC.save))), dots,
     folded(handle, text, SPEC.text.fold, 'more'));
 }
-function previewPane(post, client) { // preview with one tab per placement, used in editor and client view
-  const st = { view: '', safe: false, grid: false, index: 0 };
-  const wrap = h('div', { style: { display: 'grid', gap: '12px', justifyItems: 'center', width: '100%' } });
+function previewPane(post, client) { // preview of every chosen placement side by side, or one at a time. Used in editor and client view.
+  const st = { view: 'all', safe: false, grid: false, index: 0 };
+  const wrap = h('div', { class: 'pane' });
   const draw = function () {
     wrap.textContent = '';
     const pls = placements(post), views = [];
     if (pls.indexOf('feed') >= 0) views.push(['ig', 'Instagram feed'], ['fb', 'Facebook feed']);
     if (pls.indexOf('stories') >= 0) views.push(['stories', 'Stories']);
     if (pls.indexOf('reels') >= 0) views.push(['reels', 'Reels']);
-    if (!views.some(function (v) { return v[0] === st.view; })) st.view = views[0][0];
-    const tall = st.view === 'stories' || st.view === 'reels';
+    const tabs = views.length > 1 ? [['all', 'All']].concat(views) : views;
+    if (!tabs.some(function (v) { return v[0] === st.view; })) st.view = tabs[0][0];
+    const shown = st.view === 'all' ? views : views.filter(function (v) { return v[0] === st.view; });
+    const anyTall = shown.some(function (v) { return v[0] === 'stories' || v[0] === 'reels'; });
     const tools = h('div', { class: 'tools' });
-    if (tall) tools.appendChild(h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.safe, onchange: function (e) { st.safe = e.target.checked; draw(); } }), 'Safe zones'));
+    if (anyTall) tools.appendChild(h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.safe, onchange: function (e) { st.safe = e.target.checked; draw(); } }), 'Safe zones'));
     tools.appendChild(h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.grid, onchange: function (e) { st.grid = e.target.checked; draw(); } }), 'Profile grid'));
-    add(wrap, [h('div', { class: 'seg', role: 'group', 'aria-label': 'Preview' }, views.map(function (v) { return h('button', { 'aria-pressed': String(st.view === v[0]), onclick: function () { st.view = v[0]; st.index = 0; draw(); } }, v[1]); })),
-      tools, preview(post, client, Object.assign({ onIndex: function (i) { st.index = i; draw(); } }, st))]);
+    const one = function (v) { return preview(post, client, Object.assign({}, st, { view: v[0], grid: st.grid && v[0] === 'ig' || st.grid && shown.length === 1, onIndex: function (i) { st.index = i; draw(); } })); };
+    add(wrap, [h('div', { class: 'seg', role: 'group', 'aria-label': 'Preview' }, tabs.map(function (v) { return h('button', { 'aria-pressed': String(st.view === v[0]), onclick: function () { st.view = v[0]; st.index = 0; draw(); } }, v[1]); })), tools,
+      shown.length > 1 ? h('div', { class: 'pv-all' }, shown.map(function (v) { return h('figure', null, h('figcaption', null, v[1]), one(v)); })) : one(shown[0])]);
     const v = (post.data || {}).video;
     if (v && /^https?:\/\//.test(v)) wrap.appendChild(h('a', { class: 'btn', href: v, target: '_blank', rel: 'noopener noreferrer' }, 'Open video ↗'));
   };
