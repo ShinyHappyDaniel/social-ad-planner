@@ -95,6 +95,7 @@ function dialog(title, body, buttons) {
   return close;
 }
 function confirmBox(title, text, yes, run) { dialog(title, h('p', null, text), [{ label: 'Cancel' }, { label: yes, cls: 'primary', run: function () { run(); } }]); }
+function logo(run) { return h('button', { class: 'logo', type: 'button', title: 'Back to the overview', 'aria-label': 'Shiny Happy People, back to the overview', onclick: run }, h('img', { src: 'shp-logo-white.svg', alt: 'Shiny Happy People' })); }
 function statusEl(s) { return h('span', { class: 'status ' + s }, h('span', { class: 'dot' }, STATUS[s][1]), STATUS[s][0]); }
 
 /* ---------- data: demo backend (localStorage) ---------- */
@@ -166,7 +167,7 @@ function liveStore() {
     },
     listStats: function (cid, from, to) { return sb.from('smp_posts').select('week,slot,status').eq('client_id', cid).gte('week', from).lte('week', to).then(un); },
     savePost: function (p) { const row = { updated_at: new Date().toISOString() }; COLS.forEach(function (k) { if (p[k] !== undefined) row[k] = p[k]; }); if (!row.id) delete row.id; return sb.from('smp_posts').upsert(row).select().single().then(un); },
-    deletePost: function (p) { const self = this; return sb.from('smp_posts').delete().eq('id', p.id).then(un).then(function () { return self.removeFiles(filesOf(p.media).concat(p.data && p.data.video_file && p.data.video_file.poster_path ? [p.data.video_file.poster_path] : [])); }); },
+    deletePost: function (p) { const self = this; return sb.from('smp_posts').delete().eq('id', p.id).then(un).then(function () { return self.removeFiles(filesOf(p.media).concat(posterPaths(p))); }); },
     addComment: function (pid, author, body) { return sb.from('smp_comments').insert({ post_id: pid, author: author, role: 'agency', body: body }).select().single().then(un); },
     upload: function (r, cid) { const path = cid + '/' + uid() + '.jpg'; return sb.storage.from(CFG.bucket).upload(path, r.small, { contentType: 'image/jpeg', cacheControl: '31536000' }).then(un).then(function () { return { path: path, url: sb.storage.from(CFG.bucket).getPublicUrl(path).data.publicUrl }; }); },
     removeFiles: function (paths) { paths = (paths || []).filter(Boolean); return paths.length ? sb.storage.from(CFG.bucket).remove(paths).then(function () {}) : Promise.resolve(); },
@@ -211,53 +212,82 @@ function fit(m, post) { // which placement group an image belongs to, judged by 
 }
 function mediaFor(post, pl) { const g = pl === 'feed' ? 'feed' : 'vertical'; return (post.media || []).filter(function (m) { return fit(m, post) === g; }); }
 
+/* ---------- videos: links to Frame.io or file names, one or more per post ---------- */
+function videoSlot(v, post) { // feed or vertical, by the video's own format when it is known
+  const r = v.w && v.h ? v.w / v.h : 0, near = function (x) { return Math.abs(r - x) / x <= SPEC.tolerance; };
+  if (r && near(0.5625)) return 'vertical';
+  if (r && SPEC.placements.feed.ratios[post.kind].some(function (x) { return near(x[1]); })) return 'feed';
+  return v.slot || 'vertical';
+}
+function videos(post) {
+  const d = post.data || {};
+  if (Array.isArray(d.videos)) return d.videos;
+  const tall = placements(post).some(function (x) { return x !== 'feed'; });
+  if (d.video_file && d.video_file.url === d.video) return [Object.assign({ slot: tall ? 'vertical' : 'feed' }, d.video_file)];
+  return d.video ? [{ url: d.video, name: d.video.replace(/^https?:\/\/(www\.)?/, ''), slot: tall ? 'vertical' : 'feed' }] : [];
+}
+function videoFor(post, pl) { // the video shown for a placement. Feed borrows the 9:16 video when it has none of its own.
+  const g = pl === 'feed' ? 'feed' : 'vertical', all = videos(post), own = all.filter(function (v) { return videoSlot(v, post) === g; })[0];
+  return own || (g === 'feed' ? all.filter(function (v) { return videoSlot(v, post) === 'vertical'; })[0] : null) || null;
+}
+function posterPaths(post) { return videos(post).map(function (v) { return v.poster_path; }).filter(Boolean); }
+
 /* ---------- checks ---------- */
 function ratioName(r) { const known = [['1:1', 1], ['4:5', 0.8], ['3:4', 0.75], ['2:3', 2 / 3], ['9:16', 0.5625], ['16:9', 16 / 9], ['3:2', 1.5], ['4:3', 4 / 3], ['5:4', 1.25], ['6:5', 1.2], ['1.91:1', 1.91]]; for (const k of known) if (Math.abs(r - k[1]) / k[1] <= SPEC.tolerance) return k[0]; return r.toFixed(2) + ':1'; }
 function hashtags(t) { return ((t || '').match(/#[\p{L}\p{N}_]+/gu) || []).length; }
 function limits(post) { return SPEC.text.ad[placements(post)[0]]; }
 function checks(post) {
-  const out = [], d = post.data || {}, media = post.media || [], ad = post.kind === 'ad', pls = placements(post), vf = d.video_file && d.video_file.url === d.video ? d.video_file : null;
-  const push = function (group, level, text) { if (!out.some(function (o) { return o.text === text; })) out.push({ group: group, level: level, text: text }); };
-  const feedNames = SPEC.placements.feed.ratios[post.kind].map(function (r) { return r[0]; }).join(', ');
-  const vr = vf && vf.w && vf.h ? vf.w / vf.h : 0, vTall = vf && (!vr || Math.abs(vr - 0.5625) / 0.5625 <= SPEC.tolerance), vFeed = vf && (!vr || vTall || SPEC.placements.feed.ratios[post.kind].some(function (x) { return Math.abs(vr - x[1]) / x[1] <= SPEC.tolerance; }));
-  const fileRows = function (label, m) {
+  const out = [], d = post.data || {}, media = post.media || [], ad = post.kind === 'ad', pls = placements(post), vids = videos(post);
+  const push = function (group, level, text, slot) { if (!out.some(function (o) { return o.text === text && o.slot === slot; })) out.push({ group: group, level: level, text: text, slot: slot }); };
+  const feedRatios = SPEC.placements.feed.ratios[post.kind], feedNames = feedRatios.map(function (r) { return r[0]; }).join(', ');
+  const hasFeed = pls.indexOf('feed') >= 0, hasReels = pls.indexOf('reels') >= 0, tall = pls.some(function (x) { return x !== 'feed'; });
+  const fileRows = function (slot, label, m) {
     const n = m.name || 'Image';
-    push('format', 'ok', label + ': ' + n + ', ' + m.w + ' × ' + m.h + ' px, ' + ratioName(m.w / m.h) + '.');
-    if (m.w < SPEC.minWidth) push('format', 'fail', n + ' is ' + m.w + ' px wide. Minimum is ' + SPEC.minWidth + ' px.');
-    else if (m.w < SPEC.recWidth) push('format', 'warn', n + ' is ' + m.w + ' px wide. Recommended is at least ' + SPEC.recWidth + ' px.');
-    if (m.bytes > SPEC.maxBytes[post.kind]) push('format', 'fail', n + ' is ' + mb(m.bytes) + '. Maximum is ' + mb(SPEC.maxBytes[post.kind]) + '.');
-    if (m.type && !/jpeg|png/.test(m.type)) push('format', 'fail', n + ' is ' + m.type.replace('image/', '').toUpperCase() + '. Use JPG or PNG.');
-    if (m.profile && m.profile !== 'sRGB') push('format', 'warn', n + ' uses ' + m.profile + '. Export in sRGB so colours stay the same.');
+    push('format', 'ok', label + ': ' + n + ', ' + m.w + ' × ' + m.h + ' px, ' + ratioName(m.w / m.h) + '.', slot);
+    if (m.w < SPEC.minWidth) push('format', 'fail', n + ' is ' + m.w + ' px wide. Minimum is ' + SPEC.minWidth + ' px.', slot);
+    else if (m.w < SPEC.recWidth) push('format', 'warn', n + ' is ' + m.w + ' px wide. Recommended is at least ' + SPEC.recWidth + ' px.', slot);
+    if (m.bytes > SPEC.maxBytes[post.kind]) push('format', 'fail', n + ' is ' + mb(m.bytes) + '. Maximum is ' + mb(SPEC.maxBytes[post.kind]) + '.', slot);
+    if (m.type && !/jpeg|png/.test(m.type)) push('format', 'fail', n + ' is ' + m.type.replace('image/', '').toUpperCase() + '. Use JPG or PNG.', slot);
+    if (m.profile && m.profile !== 'sRGB') push('format', 'warn', n + ' uses ' + m.profile + '. Export in sRGB so colours stay the same.', slot);
   };
-  pls.forEach(function (pl) {
-    const S = SPEC.placements[pl], ms = mediaFor(post, pl);
-    if (pl === 'feed') {
-      if (!ms.length && !vFeed) push('format', 'fail', 'Feed: image or video missing. Upload an image in ' + S.rec + ' or 1080 × 1080 px (1:1), or choose a video.');
-      else if (!ms.length && vr && vTall) push('format', 'info', 'Feed: the 9:16 video is shown cropped to 4:5. Keep the subject in the middle.');
-      ms.forEach(function (m, i) { fileRows(ms.length > 1 ? 'Feed ' + (i + 1) : 'Feed', m); });
-      if (ms.length > SPEC.carousel[post.kind]) push('format', 'fail', 'Feed carousel has ' + ms.length + ' images. Maximum is ' + SPEC.carousel[post.kind] + '.');
-      if (ms.length > 1) { const r0 = ms[0].w / ms[0].h; if (ms.some(function (m) { return Math.abs(m.w / m.h - r0) / r0 > SPEC.tolerance; })) push('format', 'warn', 'Feed carousel images have different aspect ratios. All are cropped to the first image.'); }
-    } else {
-      const what = pl === 'reels' ? 'cover image' : 'image';
-      if (!ms.length && vTall) { if (pl === 'reels') push('format', 'info', 'Reels: no cover image. The cover is picked from the video when you publish.'); }
-      else if (!ms.length) push('format', 'fail', S.label + ': ' + (pl === 'reels' ? 'cover image' : 'image or video') + ' missing. Upload ' + S.rec + (pl === 'reels' ? '.' : ', or choose a video.')); else fileRows(pl === 'reels' ? 'Reels cover' : 'Stories', ms[0]);
-      if (pl === 'reels' && !vf) push('format', d.video ? 'ok' : 'fail', d.video ? 'Reels: video added (' + d.video.replace(/^https?:\/\/(www\.)?/, '').slice(0, 40) + ').' : 'Reels: video link or file name missing.');
+  const videoRow = function (slot, v) {
+    const r = v.w && v.h ? v.w / v.h : 0, near = function (x) { return Math.abs(r - x) / x <= SPEC.tolerance; }, fits = !r || (slot === 'vertical' ? near(0.5625) : feedRatios.some(function (x) { return near(x[1]); }));
+    push('format', fits ? 'ok' : 'fail', 'Video: ' + v.name + (r ? ', ' + v.w + ' × ' + v.h + ' px, ' + ratioName(r) : '') + (v.dur ? ', ' + Math.round(v.dur) + ' s' : '') + (v.bytes ? ', ' + mb(v.bytes) : '') + (fits ? '.' : '. This format needs ' + (slot === 'vertical' ? '9:16.' : feedNames + '.')), slot);
+  };
+  const fv = vids.filter(function (v) { return videoSlot(v, post) === 'feed'; }), vv = vids.filter(function (v) { return videoSlot(v, post) === 'vertical'; });
+  if (hasFeed) {
+    const ms = mediaFor(post, 'feed');
+    ms.forEach(function (m, i) { fileRows('feed', ms.length > 1 ? 'Image ' + (i + 1) : 'Image', m); });
+    fv.forEach(function (v) { videoRow('feed', v); });
+    if (!ms.length && !fv.length) {
+      if (vv.length) push('format', 'info', 'Uses the 9:16 video, shown cropped to 4:5. Add a 4:5 version here for a better fit.', 'feed');
+      else push('format', 'fail', 'Empty. Add an image or a video in ' + SPEC.placements.feed.rec + ' or 1080 × 1080 px (1:1).', 'feed');
     }
-  });
-  const tall = pls.indexOf('stories') >= 0 || pls.indexOf('reels') >= 0;
-  if (vf) {
-    const size = vr ? ', ' + vf.w + ' × ' + vf.h + ' px, ' + ratioName(vr) : '', len = vf.dur ? ', ' + Math.round(vf.dur) + ' s' : '';
-    const wrong = (tall && !vTall && pls.indexOf('feed') < 0) || (!tall && !vFeed);
-    push('format', wrong ? 'fail' : 'ok', 'Video: ' + vf.name + size + len + (vf.bytes ? ', ' + mb(vf.bytes) : '') + (wrong ? '. ' + (tall ? 'Stories and Reels need 9:16.' : 'Feed needs ' + feedNames + '.') : '.'));
-    if (tall && !vTall && pls.indexOf('feed') >= 0) push('format', 'warn', 'The video is ' + ratioName(vr) + '. Stories and Reels need their own 9:16 version.');
+    if (ms.length > SPEC.carousel[post.kind]) push('format', 'fail', 'The carousel has ' + ms.length + ' images. Maximum is ' + SPEC.carousel[post.kind] + '.', 'feed');
+    if (ms.length > 1) { const r0 = ms[0].w / ms[0].h; if (ms.some(function (m) { return Math.abs(m.w / m.h - r0) / r0 > SPEC.tolerance; })) push('format', 'warn', 'The carousel images have different aspect ratios. All are cropped to the first image.', 'feed'); }
+    if (fv.length > 1) push('format', 'warn', 'More than one Feed video. Only the first is used.', 'feed');
+  }
+  if (tall) {
+    const ms = mediaFor(post, 'stories');
+    if (ms.length) fileRows('vertical', vv.length ? 'Cover image' : 'Image', ms[0]);
+    vv.forEach(function (v) { videoRow('vertical', v); });
+    if (!ms.length && !vv.length) push('format', 'fail', 'Empty. Add an image or a video in ' + SPEC.placements.stories.rec + '.', 'vertical');
+    else if (hasReels && !vv.length) push('format', 'fail', 'Reels needs a video. Choose one from Frame.io or add a link.', 'vertical');
+    else if (hasReels && !ms.length) push('format', 'info', 'No cover image for Reels. The cover is picked from the video when you publish.', 'vertical');
+    if (ms.length > 1) push('format', 'warn', 'More than one 9:16 image. Only the first is used.', 'vertical');
+    if (vv.length > 1) push('format', 'warn', 'More than one 9:16 video. Only the first is used.', 'vertical');
   }
   media.forEach(function (m) {
     const f = fit(m, post), n = m.name || 'Image', size = m.w + ' × ' + m.h + ' px';
-    if (!f) push('format', 'fail', n + ': ' + size + ' is ' + ratioName(m.w / m.h) + ' and fits no placement. Use ' + feedNames + ' or 9:16.');
-    else if (f === 'feed' && pls.indexOf('feed') < 0) push('format', 'warn', n + ': ' + size + ' is a Feed format, but Feed is not selected.');
-    else if (f === 'vertical' && !tall) push('format', 'warn', n + ': ' + size + ' is 9:16, but Stories and Reels are not selected.');
+    if (!f) push('format', 'fail', n + ': ' + size + ' is ' + ratioName(m.w / m.h) + ' and fits no placement. Use ' + feedNames + ' or 9:16.', 'other');
+    else if (f === 'feed' && !hasFeed) push('format', 'warn', n + ': ' + size + ' is a Feed format, but Feed is not selected.', 'other');
+    else if (f === 'vertical' && !tall) push('format', 'warn', n + ': ' + size + ' is 9:16, but Stories and Reels are not selected.', 'other');
   });
-  if (d.video && !vf && pls.indexOf('reels') < 0) push('format', 'info', 'Video added. The uploaded image is used as cover.');
+  vids.forEach(function (v) {
+    const g = videoSlot(v, post);
+    if (g === 'feed' && !hasFeed) push('format', 'warn', 'Video ' + v.name + ' is a Feed format, but Feed is not selected.', 'other');
+    else if (g === 'vertical' && !tall) { if (!(hasFeed && !fv.length)) push('format', 'warn', 'Video ' + v.name + ' is 9:16, but Stories and Reels are not selected.', 'other'); }
+  });
   if (ad) {
     const L = limits(post), n = (d.primary || '').length;
     if (!d.primary) push('text', 'fail', 'Primary text is missing.'); else if (n > L.primary) push('text', 'warn', 'Primary text is ' + n + ' characters. It may be cut off after ' + L.primary + '.');
@@ -296,7 +326,7 @@ function folded(lead, text, limit, moreLabel, cls) {
 function preview(post, client, o) { // o.view: ig, fb, stories or reels
   const d = post.data || {}, ad = post.kind === 'ad', P = o.view === 'stories' || o.view === 'reels' ? o.view : 'feed', media = mediaFor(post, P);
   const handle = client.handle || client.name.toLowerCase().replace(/[^a-z0-9]+/g, '');
-  const vfp = d.video_file && d.video_file.url === d.video && d.video_file.poster ? { url: d.video_file.poster } : null;
+  const vid = videoFor(post, P), vfp = vid && vid.poster ? { url: vid.poster } : null;
   const idx = Math.max(0, Math.min(o.index || 0, media.length - 1)), m = (P === 'feed' ? media[idx] : media[0]) || vfp;
   const text = ad ? d.primary : d.caption, cta = d.cta && d.cta !== 'No button' ? d.cta : '';
   const tall = P !== 'feed', ratio = tall ? 9 / 16 : (media[0] ? Math.max(0.75, Math.min(1.91, media[0].w / media[0].h)) : 0.8);
@@ -307,7 +337,7 @@ function preview(post, client, o) { // o.view: ig, fb, stories or reels
     if (idx > 0) box.appendChild(h('button', { class: 'pv-nav l', 'aria-label': 'Previous image', onclick: function () { o.onIndex(idx - 1); } }, '‹'));
     if (idx < media.length - 1) box.appendChild(h('button', { class: 'pv-nav r', 'aria-label': 'Next image', onclick: function () { o.onIndex(idx + 1); } }, '›'));
   }
-  if (d.video && m) box.appendChild(h('span', { class: 'pv-play' }, '▶'));
+  if (vid && m && (P !== 'feed' || !media.length || videoSlot(vid, post) === 'feed')) box.appendChild(h('span', { class: 'pv-play' }, '▶'));
   const av = h('span', { class: 'pv-av' }, (client.name || '?').slice(0, 1).toUpperCase());
   if (tall) {
     const who = h('div', { class: 'who' }, av, h('span', null, handle, ' ', h('small', null, ad ? 'Sponsored' : (P === 'stories' ? '2h' : ''))));
@@ -360,8 +390,8 @@ function previewPane(post, client) { // preview of every chosen placement side b
     const one = function (v) { return preview(post, client, Object.assign({}, st, { view: v[0], grid: st.grid && v[0] === 'ig' || st.grid && shown.length === 1, onIndex: function (i) { st.index = i; draw(); } })); };
     add(wrap, [h('div', { class: 'seg', role: 'group', 'aria-label': 'Preview' }, tabs.map(function (v) { return h('button', { 'aria-pressed': String(st.view === v[0]), onclick: function () { st.view = v[0]; st.index = 0; draw(); } }, v[1]); })), tools,
       shown.length > 1 ? h('div', { class: 'pv-all' }, shown.map(function (v) { return h('figure', null, h('figcaption', null, v[1]), one(v)); })) : one(shown[0])]);
-    const v = (post.data || {}).video;
-    if (v && /^https?:\/\//.test(v)) wrap.appendChild(h('a', { class: 'btn', href: v, target: '_blank', rel: 'noopener noreferrer' }, 'Open video ↗'));
+    const links = videos(post).filter(function (v) { return /^https?:\/\//.test(v.url); });
+    if (links.length) wrap.appendChild(h('div', { class: 'pv-links' }, links.map(function (v) { return h('a', { class: 'btn', href: v.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open ' + (links.length > 1 ? (videoSlot(v, post) === 'feed' ? 'Feed ' : '9:16 ') : '') + 'video ↗'); })));
   };
   draw(); wrap.redraw = draw; wrap.state = st; return wrap;
 }
@@ -399,7 +429,7 @@ function copyText(post, files) {
     'Placements:  ' + placementNames(post));
   if (ad) { sec('Primary text', d.primary); sec('Headline', d.headline); sec('Description', d.description); sec('Call to action', d.cta); sec('Website URL', d.url); }
   else { sec('Caption', d.caption); sec('Alt text', d.alt); sec('Photo credit', d.credit); }
-  sec('Video', d.video); if (d.video_file && d.video_file.url === d.video) sec('Video file on Frame.io', d.video_file.name);
+  const vl = videos(post); if (vl.length) L.push('', 'VIDEO', vl.map(function (v) { return (videoSlot(v, post) === 'feed' ? 'Feed' : '9:16') + ':   ' + v.name + (v.w && v.h ? ', ' + v.w + ' × ' + v.h + ' px' : '') + (v.dur ? ', ' + Math.round(v.dur) + ' s' : '') + (v.url !== v.name ? '\n        ' + v.url : ''); }).join('\n'));
   if (files.length) L.push('', 'ORIGINAL FILES TO UPLOAD', files.map(function (f) { return (f.m.name || 'unknown file') + '   ' + f.placement + ', ' + f.m.w + ' × ' + f.m.h + ' px (preview: ' + f.name + ')'; }).join('\n'));
   const bad = checks(post).filter(function (c) { return c.level === 'fail'; });
   if (bad.length) L.push('', 'NOT READY', bad.map(function (c) { return '- ' + c.text; }).join('\n'));
@@ -414,7 +444,7 @@ function exportPosts(posts, client, label) {
       const pf = postFiles(post), d = post.data || {};
       index.push({ folder: dir, title: post.title, status: post.status, approved_by: post.approved_by || null, publish_date: post.publish_date, publish_time: post.publish_time, platform: post.platform || 'meta', type: post.kind, placements: placements(post),
         text: post.kind === 'ad' ? { primary_text: d.primary || '', headline: d.headline || '', description: d.description || '', call_to_action: d.cta || '', website_url: d.url || '' } : { caption: d.caption || '', alt_text: d.alt || '', photo_credit: d.credit || '' },
-        video_link: d.video || '', files: pf.map(function (f) { return { original_file: f.m.name || '', preview: dir + '/' + f.name, placement: f.placement, width: f.m.w, height: f.m.h }; }) });
+        videos: videos(post).map(function (v) { return { format: videoSlot(v, post) === 'feed' ? 'feed' : '9:16', name: v.name, link: v.url, width: v.w || null, height: v.h || null, seconds: v.dur || null }; }), files: pf.map(function (f) { return { original_file: f.m.name || '', preview: dir + '/' + f.name, placement: f.placement, width: f.m.w, height: f.m.h }; }) });
       files.push({ name: dir + '/copy.txt', data: enc.encode(copyText(post, pf)) });
       return pf.reduce(function (c2, f) { return c2.then(function () { return fetch(f.m.url); }).then(function (r) { if (!r.ok) throw new Error('Could not fetch ' + f.name); return r.arrayBuffer(); }).then(function (buf) { files.push({ name: dir + '/' + f.name, data: new Uint8Array(buf) }); }); }, Promise.resolve());
     });
@@ -581,15 +611,15 @@ function topBar(extra) {
   const sel = h('select', { 'aria-label': 'Client', onchange: function (e) { if (e.target.value === '+') { e.target.value = S.client ? S.client.id : ''; clientDialog(null); return; } S.client = S.clients.find(function (c) { return c.id === e.target.value; }); localStorage.setItem('smp-client', S.client.id); loadWeek(); } },
     S.clients.map(function (c) { return h('option', { value: c.id }, c.name); }), h('option', { value: '+' }, '+ New client…'));
   if (S.client) sel.value = S.client.id;
-  return h('div', { class: 'bar' }, h('span', { class: 'brand' }, 'SoMe Planner'), S.clients.length ? sel : null, extra, h('span', { class: 'grow' }),
+  return h('div', { class: 'bar' }, logo(function () { S.week = monday(new Date()); loadWeek(); }), h('span', { class: 'brand' }, 'SoMe Planner'), S.clients.length ? sel : null, extra, h('span', { class: 'grow' }),
     DEMO ? h('span', { class: 'demo-flag' }, 'Demo data') : null,
     S.client ? h('button', { class: 'btn', onclick: function () { copy(clientLink(S.client), 'Client link'); } }, 'Copy client link') : null,
     S.client ? h('button', { class: 'btn icon', 'aria-label': 'Client settings', title: 'Client settings', onclick: function () { clientDialog(S.client); } }, svg(IC.gear)) : null,
     h('button', { class: 'btn ghost', onclick: function () { api.logout(); } }, DEMO ? 'Reset demo' : 'Log out'));
 }
 function card(p) {
-  const m = (p.media || [])[0] || (p.data && p.data.video_file && p.data.video_file.poster ? { url: p.data.video_file.poster } : null), n = S.comments.filter(function (c) { return c.post_id === p.id; }).length, bad = issues(p);
-  const tag = (p.kind === 'ad' ? 'Ad · ' : '') + placementNames(p) + ((p.data || {}).video && placements(p).indexOf('reels') < 0 ? ' · Video' : '');
+  const m = (p.media || [])[0] || videos(p).filter(function (v) { return v.poster; }).map(function (v) { return { url: v.poster }; })[0], n = S.comments.filter(function (c) { return c.post_id === p.id; }).length, bad = issues(p);
+  const tag = (p.kind === 'ad' ? 'Ad · ' : '') + placementNames(p) + (videos(p).length && placements(p).indexOf('reels') < 0 ? ' · Video' : '');
   return h('button', { class: 'card', onclick: function () { editor(p); } },
     h('div', { class: 'thumb', style: m ? { backgroundImage: 'url("' + m.url + '")' } : null }, m ? null : 'No media yet', h('span', { class: 'tag' }, tag)),
     h('div', { class: 'meta' }, h('div', { class: 't' }, p.title || 'Untitled post'),
@@ -651,16 +681,18 @@ function clientDialog(c) {
 /* ---------- admin: editor ---------- */
 function editor(post) {
   const client = S.client; post.data = post.data || {}; post.media = post.media || [];
+  post.data.videos = videos(post); delete post.data.video_file; // older posts kept one video in another shape
+  let drawSlots = function () {};
   let timer = null, saving = Promise.resolve();
   const saved = h('span', { class: 'saved' }, 'All changes saved');
   const flush = function () { clearTimeout(timer); timer = null; saved.textContent = 'Saving…'; saving = saving.then(function () { return api.savePost(post); }).then(function (r) { post.updated_at = r.updated_at; if (!timer) saved.textContent = 'All changes saved'; }).catch(function (e) { saved.textContent = 'Not saved'; fail(e); }); return saving; };
   const touch = function () { saved.textContent = 'Unsaved changes'; clearTimeout(timer); timer = setTimeout(flush, 700); pane.redraw(); drawChecks(); };
   const back = function () { reopen = ''; (timer ? flush() : saving).then(loadWeek); };
   const pane = previewPane(post, client);
-  const formatList = h('ul', { class: 'checks' }), textList = h('ul', { class: 'checks' }), textWrap = h('div', { class: 'field' }, h('span', { class: 'label' }, 'Text checklist'), textList);
+  const textList = h('ul', { class: 'checks' }), textWrap = h('div', { class: 'field' }, h('span', { class: 'label' }, 'Text checklist'), textList);
   const drawChecks = function () {
     const all = checks(post), t = all.filter(function (c) { return c.group === 'text'; });
-    formatList.textContent = ''; add(formatList, checkList(all.filter(function (c) { return c.group === 'format'; })));
+    drawSlots(all.filter(function (c) { return c.group === 'format'; }));
     textList.textContent = ''; add(textList, checkList(t)); textWrap.hidden = !t.length;
   };
   const rebuild = function () { flush(); editor(post); };
@@ -693,46 +725,78 @@ function editor(post) {
   })), h('p', { class: 'help' }, 'Choose every placement this post is made for. Each one needs its own image format.'));
   const step1 = [kind, where, h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { class: 'label' }, 'Publish date'), date), h('label', { class: 'field' }, h('span', { class: 'label' }, 'Time'), time))];
 
-  /* step 2 */
-  const needsVideo = pls.indexOf('reels') >= 0;
-  const thumbs = h('div', { class: 'thumbs' });
-  const drawThumbs = function () {
-    thumbs.textContent = '';
-    post.media.forEach(function (m, i) {
-      const f = fit(m, post), used = f === 'feed' ? pls.indexOf('feed') >= 0 : f === 'vertical' ? pls.some(function (x) { return x !== 'feed'; }) : false;
-      thumbs.appendChild(h('div', { class: 'th ' + (used ? 'good' : 'bad') }, h('img', { src: m.url, alt: m.name || '' }),
-        i > 0 ? h('button', { class: 'mv', title: 'Move left', 'aria-label': 'Move image left', onclick: function () { post.media.splice(i - 1, 0, post.media.splice(i, 1)[0]); drawThumbs(); touch(); } }, '‹') : null,
-        h('button', { class: 'x', title: 'Remove', 'aria-label': 'Remove image', onclick: function () { const gone = post.media.splice(i, 1)[0]; api.removeFiles(filesOf([gone])); drawThumbs(); touch(); } }, '×'),
-        h('small', null, f === 'feed' ? ratioName(m.w / m.h) + ' Feed' : f === 'vertical' ? '9:16 tall' : ratioName(m.w / m.h) + ' no fit')));
-    });
+  /* step 2: one row per format the chosen placements need */
+  const hasFeed = pls.indexOf('feed') >= 0, tallPls = pls.filter(function (x) { return x !== 'feed'; });
+  const slotDefs = [];
+  if (hasFeed) slotDefs.push({ id: 'feed', name: 'Feed', spec: '4:5 or 1:1' });
+  if (tallPls.length) slotDefs.push({ id: 'vertical', name: tallPls.map(function (x) { return SPEC.placements[x].label; }).join(' and '), spec: '9:16' });
+  const slotList = h('div', { class: 'slots' }), drawThumbs = function () {};
+  const syncVideo = function () { const v = post.data.videos, web = v.filter(function (x) { return /^https?:\/\//.test(x.url); })[0]; post.data.video = (web || v[0] || { url: '' }).url; };
+  const addVideo = function (v, slot) {
+    v.slot = slot; const g = videoSlot(v, post); post.data.videos.push(v); syncVideo();
+    if (g !== slot) toast('Placed under ' + (g === 'feed' ? 'Feed' : '9:16') + ': the video is ' + ratioName(v.w / v.h));
   };
   const file = h('input', { type: 'file', accept: 'image/jpeg,image/png', multiple: true, hidden: true });
-  const drop = h('div', { class: 'drop', tabindex: '0', role: 'button' }, h('b', null, 'Upload images'), 'Only needed for image posts and covers. Drop the original files here or click to browse. They are measured, and only a light preview is uploaded. Each image is matched to a placement by its format.');
+  let busy = false;
   const take = function (files) {
     files = Array.prototype.filter.call(files, function (f) { return /^image\//.test(f.type); }); if (!files.length) return;
-    drop.firstChild.textContent = 'Making previews…';
+    busy = true; drawChecks();
     files.reduce(function (chain, f) { return chain.then(function () { return prepare(f); }).then(function (r) { return api.upload(r, client.id).then(function (u) { post.media.push(Object.assign(r.meta, u)); }); }); }, Promise.resolve())
-      .catch(fail).then(function () { drop.firstChild.textContent = 'Upload images'; drawThumbs(); touch(); });
+      .catch(fail).then(function () { busy = false; touch(); });
   };
   file.addEventListener('change', function () { take(file.files); file.value = ''; });
-  drop.addEventListener('click', function () { file.click(); });
-  drop.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); file.click(); } });
-  drop.addEventListener('dragover', function (e) { e.preventDefault(); drop.classList.add('over'); });
-  drop.addEventListener('dragleave', function () { drop.classList.remove('over'); });
-  drop.addEventListener('drop', function (e) { e.preventDefault(); drop.classList.remove('over'); take(e.dataTransfer.files); });
-  const frameBtn = DEMO ? null : h('button', { class: 'btn', type: 'button', onclick: function () {
+  slotList.addEventListener('dragover', function (e) { e.preventDefault(); slotList.classList.add('over'); });
+  slotList.addEventListener('dragleave', function () { slotList.classList.remove('over'); });
+  slotList.addEventListener('drop', function (e) { e.preventDefault(); slotList.classList.remove('over'); take(e.dataTransfer.files); });
+  const pickFrame = function (slot) {
     const open = function () { framePicker(function (v) {
-      const old = post.data.video_file && post.data.video_file.poster_path;
-      post.data.video = v.url; post.data.video_file = { url: v.url, name: v.name, bytes: v.bytes, w: v.w || 0, h: v.h || 0, dur: v.dur || 0 };
-      const done = function () { if (old) api.removeFiles([old]); flush(); toast('Video linked: ' + v.name); editor(post); };
+      const item = { url: v.url, name: v.name, bytes: v.bytes, w: v.w || 0, h: v.h || 0, dur: v.dur || 0 };
+      const done = function () { addVideo(item, slot); toast('Video linked: ' + v.name); touch(); };
       if (!v.still) return done();
-      prepare(new File([v.still], 'still.jpg', { type: v.still.type })).then(function (r) { return api.upload(r, client.id); }).then(function (u) { post.data.video_file.poster = u.url; post.data.video_file.poster_path = u.path; }).catch(function () {}).then(done);
+      prepare(new File([v.still], 'still.jpg', { type: v.still.type })).then(function (r) { return api.upload(r, client.id); }).then(function (u) { item.poster = u.url; item.poster_path = u.path; }).catch(function () {}).then(done);
     }); };
     if (fio.connected()) return open();
     confirmBox('Connect Frame.io', 'You log in with your Adobe account and come straight back to this post. Only you see your Frame.io files. The client only gets the share link of the file you choose.', 'Log in with Adobe', function () { flush().then(function () { sessionStorage.setItem('smp-week', post.week); fio.connect(post.id); }); });
-  } }, 'Choose from Frame.io');
-  const step2 = [h('div', { class: 'field' }, h('span', { class: 'label' }, 'Format checklist'), formatList), drop, file, thumbs,
-    field(needsVideo ? 'Video link or file name' : 'Video link or file name (optional)', 'video', { placeholder: 'https:// or reel-final.mp4', copy: false, help: needsVideo ? 'A link the client can open, or the name of the file on your disk. Videos are not uploaded here.' : 'Only if this post is a video. Add a link or the file name, and upload a cover image.' }), frameBtn];
+  };
+  const addLink = function (slot) {
+    const input = h('input', { type: 'text', placeholder: 'https:// or reel-final.mp4', 'aria-label': 'Video link or file name' });
+    dialog('Add a video link', [h('p', { class: 'help' }, 'A link the client can open, or the name of the file on your disk. Videos are not uploaded here.'), input], [{ label: 'Cancel' }, { label: 'Add', cls: 'primary', run: function () { const t = input.value.trim(); if (!t) return false; addVideo({ url: t, name: t.replace(/^https?:\/\/(www\.)?/, '') }, slot); touch(); } }]);
+  };
+  const imageThumb = function (m) {
+    const i = post.media.indexOf(m), group = post.media.filter(function (x) { return fit(x, post) === fit(m, post); }), k = group.indexOf(m);
+    return h('div', { class: 'th' }, h('img', { src: m.url, alt: m.name || '' }),
+      k > 0 ? h('button', { class: 'mv', title: 'Move left', 'aria-label': 'Move image left', onclick: function () { const j = post.media.indexOf(group[k - 1]); post.media.splice(i, 1); post.media.splice(j, 0, m); touch(); } }, '‹') : null,
+      h('button', { class: 'x', title: 'Remove', 'aria-label': 'Remove image', onclick: function () { post.media.splice(i, 1); api.removeFiles(filesOf([m])); touch(); } }, '×'),
+      h('small', null, ratioName(m.w / m.h)));
+  };
+  const videoThumb = function (v) {
+    return h('div', { class: 'th vid' }, v.poster ? h('img', { src: v.poster, alt: '' }) : h('span', { class: 'ph' }), h('span', { class: 'pl' }, '▶'),
+      h('button', { class: 'x', title: 'Remove', 'aria-label': 'Remove video', onclick: function () { post.data.videos.splice(post.data.videos.indexOf(v), 1); if (v.poster_path) api.removeFiles([v.poster_path]); syncVideo(); touch(); } }, '×'),
+      h('small', null, 'Video'));
+  };
+  drawSlots = function (rows) {
+    slotList.textContent = '';
+    slotDefs.forEach(function (sd) {
+      const mine = rows.filter(function (r) { return r.slot === sd.id; }), imgs = post.media.filter(function (m) { return fit(m, post) === sd.id; }), vs = post.data.videos.filter(function (v) { return videoSlot(v, post) === sd.id; });
+      const empty = !imgs.length && !vs.length, bad = mine.some(function (r) { return r.level === 'fail'; }), borrowed = empty && !bad;
+      const state = empty && bad ? 'empty' : bad ? 'fail' : 'ok';
+      slotList.appendChild(h('section', { class: 'slot ' + state, 'data-slot': sd.id },
+        h('header', null, h('span', { class: 'i' }, state === 'ok' ? '✓' : state === 'fail' ? '✕' : ''), h('b', null, sd.name), h('span', { class: 'spec' }, sd.spec), h('span', { class: 'st' }, state === 'ok' ? (borrowed ? 'Uses the 9:16 video' : 'Ready') : state === 'fail' ? 'Needs a fix' : 'Empty')),
+        imgs.length || vs.length ? h('div', { class: 'thumbs' }, imgs.map(imageThumb), vs.map(videoThumb)) : null,
+        h('ul', { class: 'checks' }, checkList(mine.filter(function (r) { return !(empty && r.level === 'fail'); }))),
+        h('div', { class: 'acts' }, h('button', { class: 'btn', type: 'button', onclick: function () { file.click(); } }, busy ? 'Making previews…' : 'Upload image'),
+          DEMO ? null : h('button', { class: 'btn', type: 'button', onclick: function () { pickFrame(sd.id); } }, 'Choose video from Frame.io'),
+          h('button', { class: 'btn ghost', type: 'button', onclick: function () { addLink(sd.id); } }, 'Add video link'))));
+    });
+    const other = rows.filter(function (r) { return r.slot === 'other'; });
+    if (other.length) {
+      const loose = post.media.filter(function (m) { const f = fit(m, post); return !f || (f === 'feed' && !hasFeed) || (f === 'vertical' && !tallPls.length); }), lv = post.data.videos.filter(function (v) { const g = videoSlot(v, post); return (g === 'feed' && !hasFeed) || (g === 'vertical' && !tallPls.length && !hasFeed); });
+      slotList.appendChild(h('section', { class: 'slot ' + (other.some(function (r) { return r.level === 'fail'; }) ? 'fail' : 'warn'), 'data-slot': 'other' },
+        h('header', null, h('span', { class: 'i' }, other.some(function (r) { return r.level === 'fail'; }) ? '✕' : '!'), h('b', null, 'Not used'), h('span', { class: 'spec' }, 'Files that fit no chosen placement')),
+        loose.length || lv.length ? h('div', { class: 'thumbs' }, loose.map(imageThumb), lv.map(videoThumb)) : null, h('ul', { class: 'checks' }, checkList(other))));
+    }
+  };
+  const step2 = [slotList, file, h('p', { class: 'help' }, 'Images are measured and only a light preview is uploaded. You can also drop image files anywhere on this list, they sort themselves by format. Videos stay on Frame.io.')];
 
   /* step 3 */
   let step3;
@@ -767,7 +831,7 @@ function editor(post) {
   const exp = h('button', { class: 'btn', onclick: function () { (timer ? flush() : saving).then(function () { exportPosts([post], client, slug(post.title)); }); } }, 'Export');
   const step = function (n, name, hint, kids) { return h('section', { class: 'step' }, h('header', null, h('span', { class: 'n' }, n), h('h3', null, name), hint ? h('span', { class: 'hint' }, hint) : null), h('div', { class: 'in' }, kids)); };
 
-  show(h('div', { class: 'bar' }, h('button', { class: 'btn', onclick: back }, '‹ Week ' + isoWeek(post.week)), title, statusEl(post.status), post.approved_by ? h('span', { class: 'help' }, 'by ' + post.approved_by) : null, h('span', { class: 'grow' }), saved, del, exp, go),
+  show(h('div', { class: 'bar' }, logo(back), h('button', { class: 'btn', onclick: back }, '‹ Week ' + isoWeek(post.week)), title, statusEl(post.status), post.approved_by ? h('span', { class: 'help' }, 'by ' + post.approved_by) : null, h('span', { class: 'grow' }), saved, del, exp, go),
     h('div', { class: 'editor' }, h('div', { class: 'stage' }, pane),
       h('div', { class: 'side' }, step(1, 'Set up', null, step1), step(2, 'Media', placementNames(post), step2), step(3, 'Text', post.kind === 'ad' ? 'Ad copy' : 'Organic post', step3),
         step(4, 'Review', null, [h('div', { class: 'field' }, h('span', { class: 'label' }, 'Comments'), thread), h('div', { class: 'compose' }, reply, h('div', { class: 'acts' }, send)), h('label', { class: 'field' }, h('span', { class: 'label' }, 'Internal notes'), notes)]))));
@@ -821,7 +885,7 @@ function clientView() {
       h('div', { class: 'cl-l' }, previewPane(p, c)),
       h('div', { class: 'cl-r' },
         h('div', { class: 'cl-top' }, h('h2', null, p.title || 'Post'), statusEl(p.status)),
-        h('div', { class: 'cl-facts' }, h('span', null, (ad ? 'Ad · ' : 'Organic post · ') + placementNames(p) + (d.video && placements(p).indexOf('reels') < 0 ? ' · Video' : '')), h('span', null, p.publish_date ? 'Publishes ' + fmtDay(p.publish_date) + (p.publish_time ? ' at ' + p.publish_time : '') : 'Publish date not set')),
+        h('div', { class: 'cl-facts' }, h('span', null, (ad ? 'Ad · ' : 'Organic post · ') + placementNames(p) + (videos(p).length && placements(p).indexOf('reels') < 0 ? ' · Video' : '')), h('span', null, p.publish_date ? 'Publishes ' + fmtDay(p.publish_date) + (p.publish_time ? ' at ' + p.publish_time : '') : 'Publish date not set')),
         h('div', { class: 'copyblock' }, copyEls),
         p.status === 'approved' || p.status === 'published' ? h('p', { class: 'approvedline' }, '✓ Approved' + (p.approved_by ? ' by ' + p.approved_by : '') + (p.approved_at ? ', ' + fmtStamp(p.approved_at) : '')) : null,
         list.length ? h('div', { class: 'thread' }, list.map(function (m) { return h('div', { class: 'msg ' + m.role }, h('div', { class: 'who' }, h('b', null, m.author), ' · ' + fmtStamp(m.created_at)), h('p', null, m.body)); })) : null,
@@ -838,7 +902,7 @@ function clientView() {
     const weeks = Array.from(new Set(waiting.map(function (p) { return p.week; }))).filter(function (w) { return w !== week; });
     const here = data.posts.filter(function (p) { return p.week === week; });
     const y = window.scrollY;
-    show(h('div', { class: 'bar' }, h('span', { class: 'brand' }, data.client.name), h('span', { class: 'help' }, 'Content for approval'), h('span', { class: 'grow' }), DEMO ? h('span', { class: 'demo-flag' }, 'Demo data') : null, name ? h('button', { class: 'btn ghost', title: 'Change name', onclick: function () { name = ''; askName(draw); } }, name) : null),
+    show(h('div', { class: 'bar' }, logo(function () { sessionStorage.removeItem('smp-week'); location.reload(); }), h('span', { class: 'brand' }, data.client.name), h('span', { class: 'help' }, 'Content for approval'), h('span', { class: 'grow' }), DEMO ? h('span', { class: 'demo-flag' }, 'Demo data') : null, name ? h('button', { class: 'btn ghost', title: 'Change name', onclick: function () { name = ''; askName(draw); } }, name) : null),
       h('div', { class: 'cl-head' }, weekHead(week, function (w) { week = w; draw(); window.scrollTo(0, 0); }, function (w) {
         const ps = data.posts.filter(function (p) { return p.week === w; }), wait = ps.filter(function (p) { return p.status === 'in_review'; }).length;
         if (!ps.length) return { line: 'No posts' };
