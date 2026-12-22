@@ -371,7 +371,7 @@ function topBar(extra) {
 function card(p) {
   const m = (p.media || [])[0], n = S.comments.filter(function (c) { return c.post_id === p.id; }).length, bad = issues(p);
   return h('button', { class: 'card', onclick: function () { editor(p); } },
-    h('div', { class: 'thumb', style: m ? { backgroundImage: 'url("' + m.url + '")' } : null }, m ? null : 'No media yet', h('span', { class: 'tag' }, (p.kind === 'ad' ? 'Ad · ' : '') + SPEC.placements[p.placement].label)),
+    h('div', { class: 'thumb', style: m ? { backgroundImage: 'url("' + m.url + '")' } : null }, m ? null : 'No media yet', h('span', { class: 'tag' }, (p.kind === 'ad' ? 'Ad · ' : '') + SPEC.placements[p.placement].label + ((p.data || {}).video && p.placement !== 'reels' ? ' · Video' : ''))),
     h('div', { class: 'meta' }, h('div', { class: 't' }, p.title || 'Untitled post'),
       h('div', { class: 'd' }, h('span', null, p.publish_date ? fmtDay(p.publish_date) + (p.publish_time ? ' ' + p.publish_time : '') : 'No date'), n ? h('span', null, n + (n === 1 ? ' comment' : ' comments')) : null, bad ? h('span', null, '▲ ' + bad + (bad === 1 ? ' issue' : ' issues')) : null),
       statusEl(p.status)));
@@ -478,7 +478,7 @@ function editor(post) {
   drop.addEventListener('dragover', function (e) { e.preventDefault(); drop.classList.add('over'); });
   drop.addEventListener('dragleave', function () { drop.classList.remove('over'); });
   drop.addEventListener('drop', function (e) { e.preventDefault(); drop.classList.remove('over'); take(e.dataTransfer.files); });
-  const step2 = [isVideo || post.placement === 'stories' ? field(isVideo ? 'Video link' : 'Video link (optional)', 'video', { type: 'url', placeholder: 'https://', copy: false, help: 'Link to the reel or the video file. Videos are not uploaded here.' }) : null, drop, file, thumbs, h('div', { class: 'field' }, h('span', { class: 'label' }, 'Checks'), checkList)];
+  const step2 = [field(isVideo ? 'Video link' : 'Video link (optional)', 'video', { type: 'url', placeholder: 'https://', copy: false, help: isVideo ? 'Link to the reel or the video file. Videos are not uploaded here.' : 'Only if this post is a video. Add the link here and upload a cover image below.' }), drop, file, thumbs, h('div', { class: 'field' }, h('span', { class: 'label' }, 'Checks'), checkList)];
 
   /* step 3 */
   let step3;
@@ -559,7 +559,7 @@ function clientView() {
       h('div', { class: 'cl-l' }, previewPane(p, c)),
       h('div', { class: 'cl-r' },
         h('div', { class: 'cl-top' }, h('h2', null, p.title || 'Post'), statusEl(p.status)),
-        h('div', { class: 'cl-facts' }, h('span', null, (ad ? 'Ad · ' : 'Organic post · ') + SPEC.placements[p.placement].label), h('span', null, p.publish_date ? 'Publishes ' + fmtDay(p.publish_date) + (p.publish_time ? ' at ' + p.publish_time : '') : 'Publish date not set')),
+        h('div', { class: 'cl-facts' }, h('span', null, (ad ? 'Ad · ' : 'Organic post · ') + SPEC.placements[p.placement].label + (d.video && p.placement !== 'reels' ? ' · Video' : '')), h('span', null, p.publish_date ? 'Publishes ' + fmtDay(p.publish_date) + (p.publish_time ? ' at ' + p.publish_time : '') : 'Publish date not set')),
         h('div', { class: 'copyblock' }, copyEls),
         p.status === 'approved' || p.status === 'published' ? h('p', { class: 'approvedline' }, '✓ Approved' + (p.approved_by ? ' by ' + p.approved_by : '') + (p.approved_at ? ', ' + fmtStamp(p.approved_at) : '')) : null,
         list.length ? h('div', { class: 'thread' }, list.map(function (m) { return h('div', { class: 'msg ' + m.role }, h('div', { class: 'who' }, h('b', null, m.author), ' · ' + fmtStamp(m.created_at)), h('p', null, m.body)); })) : null,
