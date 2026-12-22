@@ -54,11 +54,24 @@ select { appearance: none; padding-right: 26px; background-image: linear-gradien
 .bar { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 14px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
 .brand { font-weight: 700; color: var(--strong); letter-spacing: .02em; margin-right: 6px; white-space: nowrap; }
 .bar select { width: auto; min-width: 150px; }
-.weeknav { display: flex; align-items: center; gap: 4px; }
-.weeknav .wk { min-width: 190px; text-align: center; font-weight: 600; color: var(--strong); }
-.weeknav .wk small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
 .grow { flex: 1; }
 .demo-flag { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; border: 1px dashed var(--line-2); padding: 3px 8px; border-radius: var(--r); color: var(--muted); }
+
+/* Week header and strip */
+.weekhead { display: grid; gap: 14px; margin-bottom: 18px; }
+.wh-top { display: flex; align-items: center; gap: 10px; }
+.wh-title { min-width: 210px; text-align: center; }
+.wh-title h1 { font-size: 34px; line-height: 1.1; font-weight: 700; color: var(--strong); letter-spacing: -.01em; }
+.wh-title p { color: var(--muted); margin-top: 2px; }
+.strip { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.strip .wk { display: grid; gap: 1px; text-align: left; padding: 8px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); cursor: pointer; color: var(--muted); min-width: 0; }
+.strip .wk:hover { background: var(--hover); }
+.strip .wk.on { background: var(--sel); border-color: #8a8a8a; color: var(--text); }
+.strip .wk b { color: var(--strong); font-weight: 600; display: flex; align-items: center; gap: 2px 6px; flex-wrap: wrap; white-space: nowrap; }
+.strip .wk b i { font-style: normal; font-weight: 600; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; border: 1px solid currentColor; border-radius: 2px; padding: 0 4px; }
+.strip .wk small { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.strip .wk .st { font-size: 12px; color: var(--text); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.strip .wk .st em { font-style: normal; font-weight: 700; color: var(--strong); margin-right: 5px; }
 
 /* Week view */
 .page { padding: 18px; max-width: 1500px; margin: 0 auto; }
@@ -223,7 +236,6 @@ select { appearance: none; padding-right: 26px; background-image: linear-gradien
 
 /* Client view */
 .cl-head { padding: 20px 18px 6px; max-width: 1040px; margin: 0 auto; display: grid; gap: 6px; }
-.cl-head h1 { font-size: 20px; color: var(--strong); }
 .cl-wait { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
 .cl-list { max-width: 1040px; margin: 0 auto; padding: 12px 18px 60px; display: grid; gap: 16px; }
 .cl-post { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; display: grid; grid-template-columns: 360px 1fr; }
@@ -244,5 +256,6 @@ select { appearance: none; padding-right: 26px; background-image: linear-gradien
   .cl-post { grid-template-columns: 1fr; }
   .cl-post .cl-l { border-radius: 6px 6px 0 0; }
   .bar { flex-wrap: wrap; height: auto; padding: 8px 12px; position: static; }
-  .weeknav .wk { min-width: 150px; }
+  .strip { grid-template-columns: repeat(3, 1fr); }
+  .wh-title h1 { font-size: 26px; }
 }

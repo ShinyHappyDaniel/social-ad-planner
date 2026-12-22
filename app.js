@@ -107,17 +107,18 @@ function demoImage(w, hh, seed) {
   return { url: c.toDataURL('image/jpeg', 0.7), path: '', w: w, h: hh, bytes: 2400000, type: 'image/jpeg', name: 'sample-' + seed + '.jpg', profile: 'sRGB' };
 }
 function demoStore() {
+  const save = function () { try { localStorage.setItem('smp-demo', JSON.stringify(db)); } catch (e) { toast('Demo storage is full'); } };
   let db; try { db = JSON.parse(localStorage.getItem('smp-demo')); } catch (e) {}
   if (!db) {
     const c = { id: uid(), name: 'Demo Camera Co', handle: 'democamera', token: 'demo' + uid().replace(/-/g, '') + uid().replace(/-/g, ''), slots: ['Product', 'Repost', 'Reel', 'Open'], archived: false };
     const w = monday(new Date());
-    const post = function (slot, o) { return Object.assign({ id: uid(), client_id: c.id, week: w, slot: slot, publish_date: addDays(w, slot * 2), publish_time: '09:00', kind: 'organic', placement: 'feed', title: '', data: {}, media: [], notes: '', status: 'draft', approved_by: null, approved_at: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }, o); };
+    const post = function (slot, o) { return Object.assign({ id: uid(), client_id: c.id, week: w, slot: slot, publish_date: addDays(w, slot * 2), publish_time: '09:00', platform: 'meta', kind: 'organic', placement: 'feed', title: '', data: {}, media: [], notes: '', status: 'draft', approved_by: null, approved_at: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }, o); };
     const p1 = post(0, { title: 'New lens launch', status: 'in_review', media: [demoImage(1080, 1350, 1), demoImage(1080, 1350, 2)], data: { caption: 'Sharp where it matters. The new 35mm is built for the street, the studio and everything in between.\n\n#photography #35mm #streetphotography', alt: 'A camera with a 35mm lens on a concrete surface.' } });
     const p2 = post(1, { title: 'Repost: harbour at dawn', status: 'approved', approved_by: 'Anna', approved_at: new Date().toISOString(), media: [demoImage(1080, 1080, 3)], data: { caption: 'Harbour light at dawn, captured by @photographer.\n\n#repost #landscape', credit: '@photographer' } });
     const p3 = post(2, { title: 'Summer campaign ad', kind: 'ad', placement: 'reels', media: [demoImage(1080, 1920, 4)], data: { primary: 'See what the new sensor can do.', headline: 'Meet the new flagship', description: 'In stores now', cta: 'Learn more', url: 'https://example.com/flagship', video: 'https://example.com/reel' } });
     db = { clients: [c], posts: [p1, p2, p3], comments: [{ id: uid(), post_id: p1.id, created_at: new Date().toISOString(), author: 'Anna', role: 'client', body: 'Can we mention the launch date in the first line?' }] };
+    save();
   }
-  const save = function () { try { localStorage.setItem('smp-demo', JSON.stringify(db)); } catch (e) { toast('Demo storage is full'); } };
   const ok = function (v) { return Promise.resolve(v == null ? null : clone(v)); };
   const byToken = function (t) { return db.clients.find(function (c) { return c.token === t && !c.archived; }); };
   return {
@@ -126,6 +127,7 @@ function demoStore() {
     listClients: function () { return ok(db.clients.filter(function (c) { return !c.archived; })); },
     saveClient: function (c) { c = clone(c); if (!c.id) { c.id = uid(); c.token = uid().replace(/-/g, '') + uid().replace(/-/g, ''); db.clients.push(c); } else db.clients[db.clients.findIndex(function (x) { return x.id === c.id; })] = c; save(); return ok(c); },
     listPosts: function (cid, week) { const ps = db.posts.filter(function (p) { return p.client_id === cid && p.week === week; }); const ids = ps.map(function (p) { return p.id; }); return ok({ posts: ps, comments: db.comments.filter(function (m) { return ids.indexOf(m.post_id) >= 0; }) }); },
+    listStats: function (cid, from, to) { return ok(db.posts.filter(function (p) { return p.client_id === cid && p.week >= from && p.week <= to; }).map(function (p) { return { week: p.week, slot: p.slot, status: p.status }; })); },
     savePost: function (p) { p = clone(p); p.updated_at = new Date().toISOString(); if (!p.id) { p.id = uid(); p.created_at = p.updated_at; db.posts.push(p); } else { const i = db.posts.findIndex(function (x) { return x.id === p.id; }); if (i < 0) db.posts.push(p); else db.posts[i] = p; } save(); return ok(p); },
     deletePost: function (p) { db.posts = db.posts.filter(function (x) { return x.id !== p.id; }); db.comments = db.comments.filter(function (m) { return m.post_id !== p.id; }); save(); return ok(); },
     addComment: function (pid, author, body) { const m = { id: uid(), post_id: pid, created_at: new Date().toISOString(), author: author, role: 'agency', body: body }; db.comments.push(m); save(); return ok(m); },
@@ -142,7 +144,7 @@ function demoStore() {
 function liveStore() {
   const sb = window.supabase.createClient(CFG.url, CFG.key);
   const un = function (r) { if (r.error) throw new Error(r.error.message || 'Something went wrong'); return r.data; };
-  const COLS = ['id', 'client_id', 'week', 'slot', 'publish_date', 'publish_time', 'kind', 'placement', 'title', 'data', 'media', 'notes', 'status', 'approved_by', 'approved_at'];
+  const COLS = ['id', 'client_id', 'week', 'slot', 'publish_date', 'publish_time', 'platform', 'kind', 'placement', 'title', 'data', 'media', 'notes', 'status', 'approved_by', 'approved_at'];
   return {
     sb: sb,
     me: function () {
@@ -161,6 +163,7 @@ function liveStore() {
         return sb.from('smp_comments').select('*').in('post_id', ps.map(function (p) { return p.id; })).order('created_at').then(un).then(function (cs) { return { posts: ps, comments: cs }; });
       });
     },
+    listStats: function (cid, from, to) { return sb.from('smp_posts').select('week,slot,status').eq('client_id', cid).gte('week', from).lte('week', to).then(un); },
     savePost: function (p) { const row = { updated_at: new Date().toISOString() }; COLS.forEach(function (k) { if (p[k] !== undefined) row[k] = p[k]; }); if (!row.id) delete row.id; return sb.from('smp_posts').upsert(row).select().single().then(un); },
     deletePost: function (p) { const self = this; return sb.from('smp_posts').delete().eq('id', p.id).then(un).then(function () { return self.removeFiles((p.media || []).map(function (m) { return m.path; })); }); },
     addComment: function (pid, author, body) { return sb.from('smp_comments').insert({ post_id: pid, author: author, role: 'agency', body: body }).select().single().then(un); },
@@ -328,15 +331,24 @@ const params = new URLSearchParams(location.search);
 const DEMO = params.has('demo'), TOKEN = params.get('c');
 const api = DEMO ? demoStore() : liveStore();
 const root = document.getElementById('app');
-const S = { me: null, clients: [], client: null, week: sessionStorage.getItem('smp-week') || monday(new Date()), posts: [], comments: [] };
+const S = { me: null, clients: [], client: null, week: sessionStorage.getItem('smp-week') || monday(new Date()), posts: [], comments: [], stats: [] };
 function fail(e) { console.error(e); toast(e && e.message ? e.message : 'Something went wrong'); }
 function show() { root.textContent = ''; for (let i = 0; i < arguments.length; i++) add(root, arguments[i]); window.scrollTo(0, 0); }
-function weekNav(week, go) {
-  return h('div', { class: 'weeknav' },
-    h('button', { class: 'btn icon', 'aria-label': 'Previous week', onclick: function () { go(addDays(week, -7)); } }, '‹'),
-    h('div', { class: 'wk' }, 'Week ' + isoWeek(week), h('small', null, fmtRange(week))),
-    h('button', { class: 'btn icon', 'aria-label': 'Next week', onclick: function () { go(addDays(week, 7)); } }, '›'),
-    week !== monday(new Date()) ? h('button', { class: 'btn ghost', onclick: function () { go(monday(new Date())); } }, 'This week') : null);
+function weekHead(week, go, stat) {
+  const now = monday(new Date()), weeks = []; for (let i = -1; i <= 4; i++) weeks.push(addDays(week, i * 7));
+  const day = function (w) { const d = parse(w); return d.getDate() + ' ' + MON[d.getMonth()]; };
+  return h('div', { class: 'weekhead' },
+    h('div', { class: 'wh-top' },
+      h('button', { class: 'btn icon', 'aria-label': 'Previous week', onclick: function () { go(addDays(week, -7)); } }, '‹'),
+      h('div', { class: 'wh-title' }, h('h1', null, 'Week ' + isoWeek(week)), h('p', null, fmtRange(week))),
+      h('button', { class: 'btn icon', 'aria-label': 'Next week', onclick: function () { go(addDays(week, 7)); } }, '›'),
+      week !== now ? h('button', { class: 'btn ghost', onclick: function () { go(now); } }, 'This week') : null),
+    h('div', { class: 'strip', role: 'group', 'aria-label': 'Weeks' }, weeks.map(function (w) {
+      const s = stat(w) || {};
+      return h('button', { class: 'wk' + (w === week ? ' on' : ''), 'aria-pressed': String(w === week), onclick: function () { if (w !== week) go(w); } },
+        h('b', null, 'Week ' + isoWeek(w), w === now ? h('i', null, 'Now') : null), h('small', null, day(w) + ' to ' + day(addDays(w, 6))),
+        h('span', { class: 'st' }, s.mark ? h('em', null, s.mark) : null, s.line || ''));
+    })));
 }
 function clientLink(c) { return location.origin + location.pathname + '?' + (DEMO ? 'demo&' : '') + 'c=' + c.token; }
 
@@ -344,7 +356,7 @@ function clientLink(c) { return location.origin + location.pathname + '?' + (DEM
 function loadWeek() {
   if (!S.client) return Promise.resolve(planner());
   sessionStorage.setItem('smp-week', S.week);
-  return api.listPosts(S.client.id, S.week).then(function (r) { S.posts = r.posts; S.comments = r.comments; planner(); }).catch(fail);
+  return Promise.all([api.listPosts(S.client.id, S.week), api.listStats(S.client.id, addDays(S.week, -7), addDays(S.week, 28))]).then(function (r) { S.posts = r[0].posts; S.comments = r[0].comments; S.stats = r[1]; planner(); }).catch(fail);
 }
 function topBar(extra) {
   const sel = h('select', { 'aria-label': 'Client', onchange: function (e) { if (e.target.value === '+') { e.target.value = S.client ? S.client.id : ''; clientDialog(null); return; } S.client = S.clients.find(function (c) { return c.id === e.target.value; }); localStorage.setItem('smp-client', S.client.id); loadWeek(); } },
@@ -365,7 +377,7 @@ function card(p) {
       statusEl(p.status)));
 }
 function newPost(slot) {
-  api.savePost({ client_id: S.client.id, week: S.week, slot: slot, publish_date: null, publish_time: '', kind: 'organic', placement: slot != null && /reel/i.test(S.client.slots[slot]) ? 'reels' : 'feed', title: '', data: {}, media: [], notes: '', status: 'draft' })
+  api.savePost({ client_id: S.client.id, week: S.week, slot: slot, publish_date: null, publish_time: '', platform: 'meta', kind: 'organic', placement: slot != null && /reel/i.test(S.client.slots[slot]) ? 'reels' : 'feed', title: '', data: {}, media: [], notes: '', status: 'draft' })
     .then(function (p) { S.posts.push(p); editor(p); }).catch(fail);
 }
 function planner() {
@@ -374,8 +386,15 @@ function planner() {
   const extras = S.posts.filter(function (p) { return p.slot == null || p.slot >= slots.length; });
   const count = function (s) { return S.posts.filter(function (p) { return p.status === s; }).length; };
   const filled = slots.filter(function (x, i) { return inSlot(i).length; }).length;
-  show(topBar(weekNav(S.week, function (w) { S.week = w; loadWeek(); })),
+  const stat = function (w) {
+    const rows = S.stats.filter(function (r) { return r.week === w; }), n = slots.length;
+    const done = slots.filter(function (x, i) { return rows.some(function (r) { return r.slot === i; }); }).length;
+    const mark = rows.some(function (r) { return r.status === 'changes_requested'; }) ? '!' : (done === n && rows.every(function (r) { return r.status === 'approved' || r.status === 'published'; }) ? '✓' : '');
+    return { line: done + ' of ' + n + ' planned', mark: mark };
+  };
+  show(topBar(),
     h('div', { class: 'page' },
+      weekHead(S.week, function (w) { S.week = w; loadWeek(); }, stat),
       h('div', { class: 'summary' }, h('span', null, h('b', null, filled + ' of ' + slots.length), ' planned'), h('span', null, h('b', null, count('in_review')), ' in review'), h('span', null, h('b', null, count('changes_requested')), ' changes requested'), h('span', null, h('b', null, count('approved') + count('published')), ' approved')),
       h('div', { class: 'slots' }, slots.map(function (name, i) {
         const ps = inSlot(i);
@@ -566,8 +585,13 @@ function clientView() {
     const weeks = Array.from(new Set(waiting.map(function (p) { return p.week; }))).filter(function (w) { return w !== week; });
     const here = data.posts.filter(function (p) { return p.week === week; });
     const y = window.scrollY;
-    show(h('div', { class: 'bar' }, h('span', { class: 'brand' }, data.client.name), weekNav(week, function (w) { week = w; draw(); window.scrollTo(0, 0); }), h('span', { class: 'grow' }), DEMO ? h('span', { class: 'demo-flag' }, 'Demo data') : null, name ? h('button', { class: 'btn ghost', title: 'Change name', onclick: function () { name = ''; askName(draw); } }, name) : null),
-      h('div', { class: 'cl-head' }, h('h1', null, 'Content for approval'), h('p', { class: 'help' }, waiting.length ? waiting.length + (waiting.length === 1 ? ' post is' : ' posts are') + ' waiting for your approval.' : 'Nothing is waiting for your approval right now.'),
+    show(h('div', { class: 'bar' }, h('span', { class: 'brand' }, data.client.name), h('span', { class: 'help' }, 'Content for approval'), h('span', { class: 'grow' }), DEMO ? h('span', { class: 'demo-flag' }, 'Demo data') : null, name ? h('button', { class: 'btn ghost', title: 'Change name', onclick: function () { name = ''; askName(draw); } }, name) : null),
+      h('div', { class: 'cl-head' }, weekHead(week, function (w) { week = w; draw(); window.scrollTo(0, 0); }, function (w) {
+        const ps = data.posts.filter(function (p) { return p.week === w; }), wait = ps.filter(function (p) { return p.status === 'in_review'; }).length;
+        if (!ps.length) return { line: 'No posts' };
+        if (wait) return { line: wait + ' to approve' };
+        return ps.some(function (p) { return p.status === 'changes_requested'; }) ? { line: 'Changes requested', mark: '!' } : { line: 'All approved', mark: '✓' };
+      }), h('p', { class: 'help' }, waiting.length ? waiting.length + (waiting.length === 1 ? ' post is' : ' posts are') + ' waiting for your approval.' : 'Nothing is waiting for your approval right now.'),
         weeks.length ? h('div', { class: 'cl-wait' }, h('span', { class: 'help' }, 'Also waiting in:'), weeks.map(function (w) { return h('button', { class: 'btn small', onclick: function () { week = w; draw(); window.scrollTo(0, 0); } }, 'Week ' + isoWeek(w)); })) : null),
       h('div', { class: 'cl-list' }, here.length ? here.map(postEl) : h('div', { class: 'empty', style: { margin: '8vh auto' } }, h('h2', null, 'No posts this week yet'), h('p', null, 'Posts appear here when they are ready for review.'))));
     window.scrollTo(0, y);
