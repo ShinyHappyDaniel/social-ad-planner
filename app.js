@@ -646,7 +646,7 @@ function topBar(extra) {
 function card(p) {
   const m = (p.media || [])[0] || videos(p).filter(function (v) { return v.poster; }).map(function (v) { return { url: v.poster }; })[0], n = S.comments.filter(function (c) { return c.post_id === p.id; }).length, bad = issues(p);
   const tag = (p.kind === 'ad' ? 'Ad · ' : '') + placementNames(p) + (videos(p).length && placements(p).indexOf('reels') < 0 ? ' · Video' : '');
-  return h('button', { class: 'card', onclick: function () { editor(p); } },
+  return h('button', { class: 'card ' + p.status, onclick: function () { editor(p); } },
     h('div', { class: 'thumb', style: m ? { backgroundImage: 'url("' + m.url + '")' } : null }, m ? null : 'No media yet', h('span', { class: 'tag' }, tag)),
     h('div', { class: 'meta' }, h('div', { class: 't' }, p.title || 'Untitled post'),
       h('div', { class: 'd' }, h('span', null, p.publish_date ? fmtDay(p.publish_date) + (p.publish_time ? ' ' + p.publish_time : '') : 'No date'), n ? h('span', null, n + (n === 1 ? ' comment' : ' comments')) : null, bad ? h('span', { class: 'bad' }, bad + (bad === 1 ? ' thing missing' : ' things missing')) : null),
@@ -862,18 +862,19 @@ function editor(post) {
 
   /* header */
   const title = h('input', { class: 'titlein', type: 'text', value: post.title, placeholder: 'Name this post', 'aria-label': 'Post name' }); title.addEventListener('input', function () { post.title = title.value; touch(); });
-  const setStatus = function (s, msg) { post.status = s; if (s !== 'approved' && s !== 'published') { post.approved_by = null; post.approved_at = null; } flush().then(function () { toast(msg); editor(post); }); };
+  const setStatus = function (s, msg, by) { post.status = s; if (by) { post.approved_by = by; post.approved_at = new Date().toISOString(); } else if (s !== 'approved' && s !== 'published') { post.approved_by = null; post.approved_at = null; } flush().then(function () { editor(post); if (s === 'in_review') dialog('Sent for review', h('p', null, 'The client can now see this post on their page and approve it or ask for changes. The post is marked In review. Send them the client link if they do not have it yet.'), [{ label: 'Done' }, { label: 'Copy client link', cls: 'primary', run: function () { copy(clientLink(S.client), 'Client link'); } }]); else toast(msg); }); };
   const act = { draft: ['Send for review', 'in_review', 'Sent for review'], changes_requested: ['Send for review again', 'in_review', 'Sent for review'], in_review: ['Back to draft', 'draft', 'Back in drafts'], approved: ['Mark as published', 'published', 'Marked as published'], published: ['Reopen as draft', 'draft', 'Back in drafts'] }[post.status];
   const go = h('button', { class: 'btn ' + (post.status === 'in_review' || post.status === 'published' ? '' : 'primary'), onclick: function () {
     const bad = issues(post);
     if (act[1] === 'in_review' && bad) confirmBox('Send with ' + bad + (bad === 1 ? ' thing missing?' : ' things missing?'), 'The checklists show red items that are not fixed yet. The client will see the post as it is.', 'Send anyway', function () { setStatus(act[1], act[2]); });
     else setStatus(act[1], act[2]);
   } }, act[0]);
+  const okBtn = post.status === 'in_review' || post.status === 'changes_requested' ? h('button', { class: 'btn approve', title: 'Approve the post yourself, without waiting for the client', onclick: function () { setStatus('approved', 'Approved', (S.me && (S.me.name || S.me.email)) || 'Agency'); } }, '✓ Approve') : null;
   const del = h('button', { class: 'btn ghost', onclick: function () { confirmBox('Delete this post?', 'The post, its images and its comments are removed. This cannot be undone.', 'Delete', function () { clearTimeout(timer); timer = null; saving.then(function () { return api.deletePost(post); }).then(loadWeek).catch(fail); }); } }, 'Delete');
   const exp = h('button', { class: 'btn', onclick: function () { (timer ? flush() : saving).then(function () { exportPosts([post], client, slug(post.title)); }); } }, 'Export');
   const step = function (n, name, hint, kids) { return h('section', { class: 'step' }, h('header', null, h('span', { class: 'n' }, n), h('h3', null, name), hint ? h('span', { class: 'hint' }, hint) : null), h('div', { class: 'in' }, kids)); };
 
-  show(h('div', { class: 'bar' }, logo(back), h('button', { class: 'btn', onclick: back }, '‹ Week ' + isoWeek(post.week)), title, statusEl(post.status), post.approved_by ? h('span', { class: 'help' }, 'by ' + post.approved_by) : null, h('span', { class: 'grow' }), saved, del, exp, go),
+  show(h('div', { class: 'bar' }, logo(back), h('button', { class: 'btn', onclick: back }, '‹ Week ' + isoWeek(post.week)), title, statusEl(post.status), post.approved_by ? h('span', { class: 'help' }, 'by ' + post.approved_by) : null, h('span', { class: 'grow' }), saved, del, exp, okBtn, go),
     h('div', { class: 'editor' }, h('div', { class: 'stage' }, pane),
       h('div', { class: 'side' }, step(1, 'Set up', null, step1), step(2, 'Media', placementNames(post), step2), step(3, 'Text', post.kind === 'ad' ? 'Ad copy' : 'Organic post', step3),
         step(4, 'Proof', 'Before publishing on Meta', [proof]), step(5, 'Review', null, [h('div', { class: 'field' }, h('span', { class: 'label' }, 'Comments'), thread), h('div', { class: 'compose' }, reply, h('div', { class: 'acts' }, send)), h('label', { class: 'field' }, h('span', { class: 'label' }, 'Internal notes'), notes)]))));

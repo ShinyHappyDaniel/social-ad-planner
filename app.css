@@ -13,6 +13,7 @@
   --sel: #5c5c5c;
   --accent: #E60571;
   --good: #3f8f5f;
+  --wait: #d98a2b;
   --bad: #b8483f;
   --r: 4px;
   color-scheme: dark;
@@ -322,3 +323,14 @@ select { appearance: none; padding-right: 26px; background-image: linear-gradien
 .verdict.fail .i { background: var(--bad); }
 .checks.hand .i { border: 1.5px solid var(--muted); border-radius: 3px; }
 .checks.hand li { color: var(--text); }
+
+/* status colours: orange while in review, green when approved */
+.card.in_review, .card.changes_requested { border-color: var(--wait); box-shadow: inset 0 0 0 1px var(--wait); }
+.card.approved, .card.published { border-color: var(--good); box-shadow: inset 0 0 0 1px var(--good); }
+.card.in_review:hover, .card.changes_requested:hover { border-color: #f0a13c; }
+.card.approved:hover, .card.published:hover { border-color: #55b37a; }
+.status.in_review, .status.changes_requested { color: var(--wait); }
+.status.approved, .status.published { color: #6fc48f; }
+.status.approved .dot, .status.published .dot { background: var(--good); border-color: var(--good); color: #fff; }
+.btn.approve { border-color: var(--good); color: #dff3e6; }
+.btn.approve:hover { background: var(--good); color: #fff; }
