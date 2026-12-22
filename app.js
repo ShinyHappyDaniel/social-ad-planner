@@ -219,7 +219,7 @@ function checks(post) {
   const out = [], d = post.data || {}, media = post.media || [], ad = post.kind === 'ad', pls = placements(post), vf = d.video_file && d.video_file.url === d.video ? d.video_file : null;
   const push = function (group, level, text) { if (!out.some(function (o) { return o.text === text; })) out.push({ group: group, level: level, text: text }); };
   const feedNames = SPEC.placements.feed.ratios[post.kind].map(function (r) { return r[0]; }).join(', ');
-  const vr = vf && vf.w && vf.h ? vf.w / vf.h : 0, vTall = vf && (!vr || Math.abs(vr - 0.5625) / 0.5625 <= SPEC.tolerance), vFeed = vf && (!vr || SPEC.placements.feed.ratios[post.kind].some(function (x) { return Math.abs(vr - x[1]) / x[1] <= SPEC.tolerance; }));
+  const vr = vf && vf.w && vf.h ? vf.w / vf.h : 0, vTall = vf && (!vr || Math.abs(vr - 0.5625) / 0.5625 <= SPEC.tolerance), vFeed = vf && (!vr || vTall || SPEC.placements.feed.ratios[post.kind].some(function (x) { return Math.abs(vr - x[1]) / x[1] <= SPEC.tolerance; }));
   const fileRows = function (label, m) {
     const n = m.name || 'Image';
     push('format', 'ok', label + ': ' + n + ', ' + m.w + ' × ' + m.h + ' px, ' + ratioName(m.w / m.h) + '.');
@@ -232,14 +232,15 @@ function checks(post) {
   pls.forEach(function (pl) {
     const S = SPEC.placements[pl], ms = mediaFor(post, pl);
     if (pl === 'feed') {
-      if (!ms.length && !vFeed) push('format', 'fail', 'Feed: image missing. Upload ' + S.rec + ' or 1080 × 1080 px (1:1).');
+      if (!ms.length && !vFeed) push('format', 'fail', 'Feed: image or video missing. Upload an image in ' + S.rec + ' or 1080 × 1080 px (1:1), or choose a video.');
+      else if (!ms.length && vr && vTall) push('format', 'info', 'Feed: the 9:16 video is shown cropped to 4:5. Keep the subject in the middle.');
       ms.forEach(function (m, i) { fileRows(ms.length > 1 ? 'Feed ' + (i + 1) : 'Feed', m); });
       if (ms.length > SPEC.carousel[post.kind]) push('format', 'fail', 'Feed carousel has ' + ms.length + ' images. Maximum is ' + SPEC.carousel[post.kind] + '.');
       if (ms.length > 1) { const r0 = ms[0].w / ms[0].h; if (ms.some(function (m) { return Math.abs(m.w / m.h - r0) / r0 > SPEC.tolerance; })) push('format', 'warn', 'Feed carousel images have different aspect ratios. All are cropped to the first image.'); }
     } else {
       const what = pl === 'reels' ? 'cover image' : 'image';
       if (!ms.length && vTall) { if (pl === 'reels') push('format', 'info', 'Reels: no cover image. The cover is picked from the video when you publish.'); }
-      else if (!ms.length) push('format', 'fail', S.label + ': ' + what + ' missing. Upload ' + S.rec + '.'); else fileRows(pl === 'reels' ? 'Reels cover' : 'Stories', ms[0]);
+      else if (!ms.length) push('format', 'fail', S.label + ': ' + (pl === 'reels' ? 'cover image' : 'image or video') + ' missing. Upload ' + S.rec + (pl === 'reels' ? '.' : ', or choose a video.')); else fileRows(pl === 'reels' ? 'Reels cover' : 'Stories', ms[0]);
       if (pl === 'reels' && !vf) push('format', d.video ? 'ok' : 'fail', d.video ? 'Reels: video added (' + d.video.replace(/^https?:\/\/(www\.)?/, '').slice(0, 40) + ').' : 'Reels: video link or file name missing.');
     }
   });
@@ -706,7 +707,7 @@ function editor(post) {
     });
   };
   const file = h('input', { type: 'file', accept: 'image/jpeg,image/png', multiple: true, hidden: true });
-  const drop = h('div', { class: 'drop', tabindex: '0', role: 'button' }, h('b', null, 'Upload images'), 'Drop the original files here or click to browse. They are measured, and only a light preview is uploaded. Each image is matched to a placement by its format.');
+  const drop = h('div', { class: 'drop', tabindex: '0', role: 'button' }, h('b', null, 'Upload images'), 'Only needed for image posts and covers. Drop the original files here or click to browse. They are measured, and only a light preview is uploaded. Each image is matched to a placement by its format.');
   const take = function (files) {
     files = Array.prototype.filter.call(files, function (f) { return /^image\//.test(f.type); }); if (!files.length) return;
     drop.firstChild.textContent = 'Making previews…';
