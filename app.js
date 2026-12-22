@@ -938,23 +938,26 @@ function clientView() {
     const copyEls = ad ? [block('Primary text', d.primary), block('Headline', d.headline), block('Description', d.description), block('Call to action', d.cta), block('Website URL', d.url)] : [block('Caption', d.caption), block('Alt text', d.alt), block('Photo credit', d.credit)];
     const list = data.comments.filter(function (m) { return m.post_id === p.id; });
     const keys = (ad ? ['primary', 'headline', 'description'] : ['caption', 'alt', 'credit']), canEdit = p.status === 'in_review' || p.status === 'changes_requested' || p.status === 'approved';
-    const copyBox = h('div', { class: 'copyblock' });
-    const showCopy = function () { copyBox.textContent = ''; add(copyBox, [copyEls, canEdit ? h('div', null, h('button', { class: 'btn', onclick: editCopy }, 'Suggest text changes'), h('p', { class: 'help' }, 'Edit the text yourself. The agency sees your version next to theirs.')) : null]); };
-    const editCopy = function () {
-      const ins = {}; copyBox.textContent = '';
-      add(copyBox, [keys.map(function (k) { const long = k === 'caption' || k === 'primary' || k === 'alt'; const el = long ? h('textarea', { rows: k === 'alt' ? 3 : 9 }) : h('input', { type: 'text' }); el.value = d[k] || ''; ins[k] = el; return h('label', { class: 'field' }, h('span', { class: 'label' }, SUG[k]), el); }),
-        h('div', { class: 'decide' }, h('button', { class: 'btn primary', onclick: function () {
-          const f = {}; keys.forEach(function (k) { if (ins[k].value.trim() !== (d[k] || '').trim()) f[k] = ins[k].value.trim(); });
-          if (!Object.keys(f).length) { toast('Nothing is changed yet'); return; }
-          askName(function () { api.clientSuggest(TOKEN, p.id, name, f).then(function () { toast('Suggestion sent'); return reload(); }).catch(fail); });
-        } }, 'Send suggestion'), h('button', { class: 'btn ghost', onclick: showCopy }, 'Cancel')),
-        h('p', { class: 'help' }, 'Nothing changes in the post until the agency accepts your suggestion.')]);
-      ins[keys[0]].focus();
+    const ins = {}, hint = h('p', { class: 'help edited', hidden: true }, 'You have changed the text. Request changes sends your version to the agency.');
+    const edits = function () { const f = {}; Object.keys(ins).forEach(function (k) { if (ins[k].value.trim() !== (d[k] || '').trim()) f[k] = ins[k].value.trim(); }); return f; };
+    const grow = function (el) { if (el.tagName !== 'TEXTAREA') return; el.style.height = 'auto'; el.style.height = (el.scrollHeight + 2) + 'px'; };
+    const editable = function (k, i) {
+      if (!canEdit) return block(SUG[k], d[k]);
+      if (!d[k] && i > 0) return null;
+      const el = k === 'headline' || k === 'description' || k === 'credit' ? h('input', { type: 'text' }) : h('textarea', { rows: 1 }); el.value = d[k] || ''; ins[k] = el;
+      el.addEventListener('input', function () { grow(el); const ch = el.value.trim() !== (d[k] || '').trim(); el.classList.toggle('changed', ch); hint.hidden = !Object.keys(edits()).length; });
+      setTimeout(function () { grow(el); }, 0);
+      return h('label', { class: 'field' }, h('span', { class: 'label' }, SUG[k]), el);
     };
-    showCopy();
+    const copyBox = h('div', { class: 'copyblock' }, keys.map(editable), ad ? [block('Call to action', d.cta), block('Website URL', d.url)] : null, canEdit ? h('p', { class: 'help' }, 'You can edit the text right here.') : null);
     const box = h('textarea', { rows: 2, placeholder: 'Write a comment…', maxlength: '2000', 'aria-label': 'Comment' });
-    const sendC = function (req) { const t = box.value.trim(); if (!t) { toast(req ? 'Describe what should change' : 'Write a comment first'); box.focus(); return; } askName(function () { api.clientComment(TOKEN, p.id, name, t, req).then(function () { toast(req ? 'Changes requested' : 'Comment sent'); return reload(); }).catch(fail); }); };
-    const approve = function () { askName(function () { api.clientApprove(TOKEN, p.id, name).then(function () { toast('Approved'); return reload(); }).catch(fail); }); };
+    const sendC = function (req) {
+      const t = box.value.trim(), f = edits(), n = Object.keys(f).length;
+      if (!req && n) { toast('You changed the text. Use Request changes to send it.'); return; }
+      if (!t && !n) { toast(req ? 'Change the text or describe what should change' : 'Write a comment first'); box.focus(); return; }
+      askName(function () { (n ? api.clientSuggest(TOKEN, p.id, name, f) : Promise.resolve()).then(function () { return t ? api.clientComment(TOKEN, p.id, name, t, req) : null; }).then(function () { toast(req ? 'Changes requested' : 'Comment sent'); return reload(); }).catch(fail); });
+    };
+    const approve = function () { if (Object.keys(edits()).length) { toast('You changed the text. Use Request changes to send it.'); return; } askName(function () { api.clientApprove(TOKEN, p.id, name).then(function () { toast('Approved'); return reload(); }).catch(fail); }); };
     const open = p.status === 'in_review' || p.status === 'changes_requested';
     return h('article', { class: 'cl-post', id: 'p-' + p.id },
       h('div', { class: 'cl-l' }, previewPane(p, c)),
@@ -964,7 +967,7 @@ function clientView() {
         copyBox,
         p.status === 'approved' || p.status === 'published' ? h('p', { class: 'approvedline' }, '✓ Approved' + (p.approved_by ? ' by ' + p.approved_by : '') + (p.approved_at ? ', ' + fmtStamp(p.approved_at) : '')) : null,
         list.length ? h('div', { class: 'thread' }, list.map(function (m) { return msgEl(m); })) : null,
-        p.status === 'published' ? null : h('div', { class: 'compose' }, box, h('div', { class: 'decide' },
+        p.status === 'published' ? null : h('div', { class: 'compose' }, box, hint, h('div', { class: 'decide' },
           open ? h('button', { class: 'btn primary', onclick: approve }, '✓ Approve') : null,
           h('button', { class: 'btn', onclick: function () { sendC(true); } }, 'Request changes'),
           h('button', { class: 'btn ghost', onclick: function () { sendC(false); } }, 'Send comment')))));

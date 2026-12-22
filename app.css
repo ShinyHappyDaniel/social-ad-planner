@@ -360,3 +360,11 @@ select { appearance: none; padding-right: 26px; background-image: linear-gradien
 .copyblock textarea, .copyblock input[type=text] { width: 100%; }
 @media (max-width: 560px) { .sug-2 { grid-template-columns: 1fr; } }
 .newver { position: fixed; left: 50%; top: 56px; transform: translateX(-50%); z-index: 45; display: flex; align-items: center; gap: 12px; background: #ededed; color: #111; padding: 8px 10px 8px 14px; border-radius: var(--r); font-weight: 600; box-shadow: 0 6px 24px rgba(0,0,0,.5); max-width: calc(100vw - 24px); }
+
+/* client view: text is edited in place, one Request changes sends it */
+.copyblock textarea { resize: none; overflow: hidden; }
+.copyblock .changed { border-color: var(--wait); }
+.help.edited { color: var(--wait); }
+.help[hidden] { display: none; }
+.copyblock textarea { min-height: 0; }
+.help.edited { max-width: none; }
