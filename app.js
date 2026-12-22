@@ -215,7 +215,7 @@ function ratioName(r) { const known = [['1:1', 1], ['4:5', 0.8], ['3:4', 0.75], 
 function hashtags(t) { return ((t || '').match(/#[\p{L}\p{N}_]+/gu) || []).length; }
 function limits(post) { return SPEC.text.ad[placements(post)[0]]; }
 function checks(post) {
-  const out = [], d = post.data || {}, media = post.media || [], ad = post.kind === 'ad', pls = placements(post);
+  const out = [], d = post.data || {}, media = post.media || [], ad = post.kind === 'ad', pls = placements(post), vf = d.video_file && d.video_file.url === d.video ? d.video_file : null;
   const push = function (group, level, text) { if (!out.some(function (o) { return o.text === text; })) out.push({ group: group, level: level, text: text }); };
   const feedNames = SPEC.placements.feed.ratios[post.kind].map(function (r) { return r[0]; }).join(', ');
   const fileRows = function (label, m) {
@@ -237,10 +237,17 @@ function checks(post) {
     } else {
       const what = pl === 'reels' ? 'cover image' : 'image';
       if (!ms.length) push('format', 'fail', S.label + ': ' + what + ' missing. Upload ' + S.rec + '.'); else fileRows(pl === 'reels' ? 'Reels cover' : 'Stories', ms[0]);
-      if (pl === 'reels') push('format', d.video ? 'ok' : 'fail', d.video ? 'Reels: video added (' + d.video.replace(/^https?:\/\/(www\.)?/, '').slice(0, 40) + ').' : 'Reels: video link or file name missing.');
+      if (pl === 'reels' && !vf) push('format', d.video ? 'ok' : 'fail', d.video ? 'Reels: video added (' + d.video.replace(/^https?:\/\/(www\.)?/, '').slice(0, 40) + ').' : 'Reels: video link or file name missing.');
     }
   });
   const tall = pls.indexOf('stories') >= 0 || pls.indexOf('reels') >= 0;
+  if (vf) {
+    const size = vf.w && vf.h ? ', ' + vf.w + ' × ' + vf.h + ' px, ' + ratioName(vf.w / vf.h) : '', len = vf.dur ? ', ' + Math.round(vf.dur) + ' s' : '', vr = vf.w && vf.h ? vf.w / vf.h : 0;
+    const okTall = Math.abs(vr - 0.5625) / 0.5625 <= SPEC.tolerance, okFeed = SPEC.placements.feed.ratios[post.kind].some(function (x) { return Math.abs(vr - x[1]) / x[1] <= SPEC.tolerance; });
+    const wrong = vr && ((tall && !okTall && pls.indexOf('feed') < 0) || (!tall && !okFeed));
+    push('format', wrong ? 'fail' : 'ok', 'Video: ' + vf.name + size + len + (vf.bytes ? ', ' + mb(vf.bytes) : '') + (wrong ? '. ' + (tall ? 'Stories and Reels need 9:16.' : 'Feed needs ' + feedNames + '.') : '.'));
+    if (vr && tall && !okTall && pls.indexOf('feed') >= 0) push('format', 'warn', 'The video is ' + ratioName(vr) + '. Stories and Reels need their own 9:16 version.');
+  }
   if (tall && mediaFor(post, 'stories').length > 1) push('format', 'warn', 'More than one 9:16 image. Only the first is used.');
   media.forEach(function (m) {
     const f = fit(m, post), n = m.name || 'Image', size = m.w + ' × ' + m.h + ' px';
@@ -248,7 +255,7 @@ function checks(post) {
     else if (f === 'feed' && pls.indexOf('feed') < 0) push('format', 'warn', n + ': ' + size + ' is a Feed format, but Feed is not selected.');
     else if (f === 'vertical' && !tall) push('format', 'warn', n + ': ' + size + ' is 9:16, but Stories and Reels are not selected.');
   });
-  if (d.video && pls.indexOf('reels') < 0) push('format', 'info', 'Video added. The uploaded image is used as cover.');
+  if (d.video && !vf && pls.indexOf('reels') < 0) push('format', 'info', 'Video added. The uploaded image is used as cover.');
   if (ad) {
     const L = limits(post), n = (d.primary || '').length;
     if (!d.primary) push('text', 'fail', 'Primary text is missing.'); else if (n > L.primary) push('text', 'warn', 'Primary text is ' + n + ' characters. It may be cut off after ' + L.primary + '.');
@@ -386,7 +393,7 @@ function copyText(post, files) {
     'Placements:  ' + placementNames(post));
   if (ad) { sec('Primary text', d.primary); sec('Headline', d.headline); sec('Description', d.description); sec('Call to action', d.cta); sec('Website URL', d.url); }
   else { sec('Caption', d.caption); sec('Alt text', d.alt); sec('Photo credit', d.credit); }
-  sec('Video', d.video);
+  sec('Video', d.video); if (d.video_file && d.video_file.url === d.video) sec('Video file on Frame.io', d.video_file.name);
   if (files.length) L.push('', 'ORIGINAL FILES TO UPLOAD', files.map(function (f) { return (f.m.name || 'unknown file') + '   ' + f.placement + ', ' + f.m.w + ' × ' + f.m.h + ' px (preview: ' + f.name + ')'; }).join('\n'));
   const bad = checks(post).filter(function (c) { return c.level === 'fail'; });
   if (bad.length) L.push('', 'NOT READY', bad.map(function (c) { return '- ' + c.text; }).join('\n'));
@@ -416,6 +423,12 @@ function exportPosts(posts, client, label) {
 /* ---------- app state ---------- */
 const params = new URLSearchParams(location.search);
 const DEMO = params.has('demo'), TOKEN = params.get('c');
+const fioBack = (function () { // back from the Adobe login for Frame.io
+  const st = params.get('state'); let s = null; try { s = JSON.parse(sessionStorage.getItem('smp-fio-state')); } catch (e) {}
+  if (!st || !s || s.state !== st) return null;
+  sessionStorage.removeItem('smp-fio-state'); history.replaceState(null, '', location.pathname);
+  return { code: params.get('code'), error: params.get('error_description') || params.get('error'), verifier: s.verifier, post: s.post };
+})();
 const api = DEMO ? demoStore() : liveStore();
 const root = document.getElementById('app');
 const S = { me: null, clients: [], client: null, week: sessionStorage.getItem('smp-week') || monday(new Date()), posts: [], comments: [], stats: [] };
@@ -438,6 +451,112 @@ function weekHead(week, go, stat) {
     })));
 }
 function clientLink(c) { return location.origin + location.pathname + '?' + (DEMO ? 'demo&' : '') + 'c=' + c.token; }
+
+/* ---------- Frame.io: pick a video from your own account ---------- */
+const FIO = { client: '4f80746cb9514f7cb8d9084815fc23d3', ims: 'https://ims-na1.adobelogin.com/ims', scope: 'openid email profile offline_access additional_info.roles', proxy: CFG.url + '/functions/v1/smp-frameio', redirect: location.origin + location.pathname };
+const fio = (function () {
+  const b64 = function (buf) { return btoa(String.fromCharCode.apply(null, new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+  const rnd = function (n) { return b64(crypto.getRandomValues(new Uint8Array(n))); };
+  const read = function () { try { return JSON.parse(sessionStorage.getItem('smp-fio')); } catch (e) { return null; } };
+  const keep = function (r) { sessionStorage.setItem('smp-fio', JSON.stringify({ access: r.access_token, refresh: r.refresh_token || '', exp: Date.now() + ((r.expires_in || 3600) - 60) * 1000 })); return r.access_token; };
+  const post = function (fields) {
+    return fetch(FIO.ims + '/token/v3', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(Object.assign({ client_id: FIO.client }, fields)) })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok || !j.access_token) throw new Error('Frame.io login failed: ' + (j.error_description || j.error || r.status)); return keep(j); }); });
+  };
+  const self = {
+    connected: function () { const t = read(); return !!(t && (t.exp > Date.now() || t.refresh)); },
+    token: function () {
+      const t = read(); if (!t) return Promise.resolve('');
+      if (t.exp > Date.now()) return Promise.resolve(t.access);
+      if (!t.refresh) { sessionStorage.removeItem('smp-fio'); return Promise.resolve(''); }
+      return post({ grant_type: 'refresh_token', refresh_token: t.refresh }).catch(function () { sessionStorage.removeItem('smp-fio'); return ''; });
+    },
+    connect: function (postId) { // leaves the page for the Adobe login and comes back to the same post
+      const verifier = rnd(48), state = rnd(16);
+      return crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)).then(function (d) {
+        sessionStorage.setItem('smp-fio-state', JSON.stringify({ state: state, verifier: verifier, post: postId || '' }));
+        location.assign(FIO.ims + '/authorize/v2?' + new URLSearchParams({ client_id: FIO.client, scope: FIO.scope, response_type: 'code', redirect_uri: FIO.redirect, code_challenge: b64(d), code_challenge_method: 'S256', state: state }));
+      });
+    },
+    finish: function (back) { if (back.error || !back.code) return Promise.reject(new Error('Frame.io login failed: ' + (back.error || 'no code'))); return post({ grant_type: 'authorization_code', code: back.code, code_verifier: back.verifier }); },
+    call: function (path, body) {
+      return Promise.all([self.token(), api.sb.auth.getSession()]).then(function (r) {
+        if (!r[0]) throw new Error('Frame.io login has expired. Connect again.');
+        const s = r[1].data.session;
+        return fetch(FIO.proxy + '?path=' + encodeURIComponent(path), { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + (s ? s.access_token : CFG.key), apikey: CFG.key, 'x-frameio-token': r[0], 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+      }).then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (j) {
+          if (res.status === 401) { sessionStorage.removeItem('smp-fio'); throw new Error('Frame.io login has expired. Connect again.'); }
+          if (!res.ok) { const e = (j.errors && j.errors[0]) || j; throw new Error('Frame.io: ' + (e.detail || e.title || e.message || e.error || res.status)); }
+          return j;
+        });
+      });
+    },
+    list: function (path, query) { // follows the paging until the list is complete
+      const out = [], page = function (after) {
+        return self.call(path + '?' + new URLSearchParams(Object.assign({ page_size: '100' }, query || {}, after ? { after: after } : {}))).then(function (j) {
+          Array.prototype.push.apply(out, j.data || []);
+          let next = ''; try { next = j.links && j.links.next ? new URL(j.links.next, 'https://api.frame.io').searchParams.get('after') : ''; } catch (e) {}
+          return next && out.length < 1000 ? page(next) : out;
+        });
+      };
+      return page('');
+    }
+  };
+  return self;
+})();
+function videoFacts(file) { // width, height and length, when Frame.io has them. Field names differ between accounts, so they are matched loosely.
+  const out = {}, num = function (v) { const n = parseFloat(v); return isFinite(n) ? n : 0; };
+  (file.metadata || []).forEach(function (f) {
+    const k = String(f.field_definition_name || '').toLowerCase(), v = f.value; if (v == null || v === '') return;
+    if (/width/.test(k) && num(v)) out.w = num(v); else if (/height/.test(k) && num(v)) out.h = num(v);
+    else if (/resolution|dimension/.test(k)) { const m = /(\d{2,5})\s*[x×]\s*(\d{2,5})/.exec(typeof v === 'object' ? [v.width, v.height].join('x') : String(v)); if (m) { out.w = +m[1]; out.h = +m[2]; } }
+    else if (/^duration|length/.test(k) && num(v)) out.dur = num(v);
+  });
+  return out;
+}
+function framePicker(onPick) {
+  const key = 'smp-fio-place', list = h('div', { class: 'fio-list' }), crumbs = h('div', { class: 'fio-crumbs' });
+  let trail = []; try { trail = JSON.parse(localStorage.getItem(key)) || []; } catch (e) {}
+  const close = dialog('Choose from Frame.io', [crumbs, list], [{ label: 'Close' }]);
+  const say = function (t) { list.textContent = ''; list.appendChild(h('p', { class: 'help' }, t)); };
+  const row = function (icon, name, meta, run, thumb) { return h('button', { class: 'fio-row', onclick: run }, thumb ? h('img', { src: thumb, alt: '' }) : h('span', { class: 'ic' }, icon), h('span', { class: 'nm' }, name), meta ? h('span', { class: 'mt' }, meta) : null); };
+  const enter = function (step) { trail.push(step); draw(); };
+  const pick = function (it, at) {
+    const f = it.type === 'version_stack' && it.head_version ? it.head_version : it;
+    say('Creating a share link for ' + it.name + '…');
+    Promise.all([
+      fio.call('/accounts/' + at.account + '/projects/' + (it.project_id || at.project) + '/shares', { data: { type: 'asset', access: 'public', name: it.name.slice(0, 175), asset_ids: [it.id], downloading_enabled: false } }),
+      fio.call('/accounts/' + at.account + '/files/' + f.id + '?include=metadata').catch(function () { return {}; })
+    ]).then(function (r) {
+      const url = r[0].data && r[0].data.short_url; if (!url) throw new Error('Frame.io gave no share link.');
+      const full = (r[1] && r[1].data) || {}; if (full.metadata) console.info('Frame.io metadata fields', full.metadata.map(function (m) { return m.field_definition_name + '=' + JSON.stringify(m.value); }).join(' | '));
+      close(); onPick(Object.assign({ url: url, name: it.name, bytes: f.file_size || 0 }, videoFacts(full)));
+    }).catch(function (e) { fail(e); draw(); });
+  };
+  const draw = function () {
+    localStorage.setItem(key, JSON.stringify(trail));
+    crumbs.textContent = ''; crumbs.appendChild(h('button', { class: 'copy', onclick: function () { trail = []; draw(); } }, 'Frame.io'));
+    trail.forEach(function (t, i) { if (!t.name) return; add(crumbs, [' › ', i === trail.length - 1 ? h('b', null, t.name) : h('button', { class: 'copy', onclick: function () { trail = trail.slice(0, i + 1); draw(); } }, t.name)]); });
+    say('Loading…');
+    const at = {}; trail.forEach(function (t) { Object.assign(at, t); }); const depth = trail.length, last = trail[depth - 1];
+    const stale = function () { return trail.length !== depth || trail[depth - 1] !== last; };
+    const fill = function (rows, empty) { if (stale()) return; list.textContent = ''; if (!rows.length) list.appendChild(h('p', { class: 'help' }, empty)); add(list, rows); };
+    let job;
+    if (!at.account) job = fio.list('/accounts').then(function (a) { if (a.length === 1) return enter({ account: a[0].id }); fill(a.map(function (x) { return row('▸', x.display_name || 'Account', '', function () { enter({ account: x.id, name: x.display_name || 'Account' }); }); }), 'No Frame.io accounts found.'); });
+    else if (!at.workspace) job = fio.list('/accounts/' + at.account + '/workspaces').then(function (w) { if (w.length === 1) return enter({ workspace: w[0].id }); fill(w.map(function (x) { return row('▸', x.name, 'Workspace', function () { enter({ workspace: x.id, name: x.name }); }); }), 'No workspaces found.'); });
+    else if (!at.folder) job = fio.list('/accounts/' + at.account + '/workspaces/' + at.workspace + '/projects').then(function (ps) { fill(ps.filter(function (x) { return x.status !== 'inactive'; }).sort(function (a, b) { return a.name.localeCompare(b.name); }).map(function (x) { return row('▸', x.name, 'Project', function () { enter({ project: x.id, folder: x.root_folder_id, name: x.name }); }); }), 'No projects found.'); });
+    else job = fio.list('/accounts/' + at.account + '/folders/' + at.folder + '/children', { include: 'media_links.thumbnail', sort: 'name_asc' }).then(function (items) {
+      const dirs = items.filter(function (x) { return x.type === 'folder'; }), files = items.filter(function (x) { return x.type !== 'folder'; });
+      fill(dirs.map(function (x) { return row('▸', x.name, 'Folder', function () { enter({ folder: x.id, name: x.name }); }); }).concat(files.map(function (x) {
+        const f = x.type === 'version_stack' && x.head_version ? x.head_version : x, th = (x.media_links || f.media_links || {}).thumbnail;
+        return row('▪', x.name, [(f.media_type || '').replace(/^.*\//, '').toUpperCase(), f.file_size ? mb(f.file_size) : ''].filter(Boolean).join(' · '), function () { pick(x, at); }, th && th.url);
+      })), 'This folder is empty.');
+    });
+    job.catch(function (e) { if (stale()) return; if (trail.length && !/expired/.test(e.message)) { trail = []; localStorage.removeItem(key); return draw(); } say(e.message); });
+  };
+  draw();
+}
 
 /* ---------- admin: week view ---------- */
 function loadWeek() {
@@ -523,7 +642,7 @@ function editor(post) {
   const saved = h('span', { class: 'saved' }, 'All changes saved');
   const flush = function () { clearTimeout(timer); timer = null; saved.textContent = 'Saving…'; saving = saving.then(function () { return api.savePost(post); }).then(function (r) { post.updated_at = r.updated_at; if (!timer) saved.textContent = 'All changes saved'; }).catch(function (e) { saved.textContent = 'Not saved'; fail(e); }); return saving; };
   const touch = function () { saved.textContent = 'Unsaved changes'; clearTimeout(timer); timer = setTimeout(flush, 700); pane.redraw(); drawChecks(); };
-  const back = function () { (timer ? flush() : saving).then(loadWeek); };
+  const back = function () { reopen = ''; (timer ? flush() : saving).then(loadWeek); };
   const pane = previewPane(post, client);
   const formatList = h('ul', { class: 'checks' }), textList = h('ul', { class: 'checks' }), textWrap = h('div', { class: 'field' }, h('span', { class: 'label' }, 'Text checklist'), textList);
   const drawChecks = function () {
@@ -588,8 +707,13 @@ function editor(post) {
   drop.addEventListener('dragover', function (e) { e.preventDefault(); drop.classList.add('over'); });
   drop.addEventListener('dragleave', function () { drop.classList.remove('over'); });
   drop.addEventListener('drop', function (e) { e.preventDefault(); drop.classList.remove('over'); take(e.dataTransfer.files); });
+  const frameBtn = DEMO ? null : h('button', { class: 'btn', type: 'button', onclick: function () {
+    const open = function () { framePicker(function (v) { post.data.video = v.url; post.data.video_file = { url: v.url, name: v.name, bytes: v.bytes, w: v.w || 0, h: v.h || 0, dur: v.dur || 0 }; flush(); toast('Video linked: ' + v.name); editor(post); }); };
+    if (fio.connected()) return open();
+    confirmBox('Connect Frame.io', 'You log in with your Adobe account and come straight back to this post. Only you see your Frame.io files. The client only gets the share link of the file you choose.', 'Log in with Adobe', function () { flush().then(function () { sessionStorage.setItem('smp-week', post.week); fio.connect(post.id); }); });
+  } }, 'Choose from Frame.io');
   const step2 = [h('div', { class: 'field' }, h('span', { class: 'label' }, 'Format checklist'), formatList), drop, file, thumbs,
-    field(needsVideo ? 'Video link or file name' : 'Video link or file name (optional)', 'video', { placeholder: 'https:// or reel-final.mp4', copy: false, help: needsVideo ? 'A link the client can open, or the name of the file on your disk. Videos are not uploaded here.' : 'Only if this post is a video. Add a link or the file name, and upload a cover image.' })];
+    field(needsVideo ? 'Video link or file name' : 'Video link or file name (optional)', 'video', { placeholder: 'https:// or reel-final.mp4', copy: false, help: needsVideo ? 'A link the client can open, or the name of the file on your disk. Videos are not uploaded here.' : 'Only if this post is a video. Add a link or the file name, and upload a cover image.' }), frameBtn];
 
   /* step 3 */
   let step3;
@@ -639,12 +763,13 @@ function loginView(msg) {
     h('h1', null, 'SoMe Planner'), email, h('button', { class: 'btn primary', type: 'submit' }, 'Email me a login link'), note);
   show(form);
 }
+let reopen = fioBack ? fioBack.post : ''; // the post to return to after the Adobe login
 function bootAdmin() {
   api.me().then(function (me) {
     if (!me) return loginView();
     if (me.denied) return loginView(me.email + ' does not have access. Log in with another address.');
     S.me = me;
-    return api.listClients().then(function (list) { S.clients = list; S.client = list.find(function (c) { return c.id === localStorage.getItem('smp-client'); }) || list[0] || null; return loadWeek(); });
+    return api.listClients().then(function (list) { S.clients = list; S.client = list.find(function (c) { return c.id === localStorage.getItem('smp-client'); }) || list[0] || null; return loadWeek(); }).then(function () { const p = reopen && S.posts.find(function (x) { return x.id === reopen; }); if (p) editor(p); });
   }).catch(function (e) { fail(e); loginView(); });
   if (api.sb) api.sb.auth.onAuthStateChange(function (ev) { if (ev === 'SIGNED_IN' && !S.me) setTimeout(bootAdmin, 0); });
 }
@@ -702,5 +827,7 @@ function clientView() {
   reload();
 }
 
-if (TOKEN) clientView(); else bootAdmin();
+if (TOKEN) clientView();
+else if (fioBack) fio.finish(fioBack).then(function () { toast('Frame.io connected'); }, fail).then(bootAdmin);
+else bootAdmin();
 })();
