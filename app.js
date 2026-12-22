@@ -1,516 +1,579 @@
-/* ============================================================
-   SHP Social Ad Planner
-   Vanilla JS, ingen build. Data per kund i data/<slug>.json.
-   ============================================================ */
-"use strict";
+/* SoMe Planner. Static app, data in Supabase (tables smp_*). ?c=<token> is the client view, ?demo runs on local sample data. */
+(function () {
+'use strict';
 
-const GH = { owner: "ShinyHappyDaniel", repo: "social-ad-planner", branch: "main" };
+const CFG = { url: 'https://nkfxqteujqatmzwbnxrn.supabase.co', key: 'sb_publishable_BWeioTLKbRV83mLM8oy9-w_uUhJr5zX', bucket: 'smp-media' };
 
-const PLATFORMS = {
-  Meta: {
-    placements: ["Feed", "Stories", "Reels", "Carousel"],
-    formats: ["1:1", "4:5", "9:16", "16:9"],
-    limits: { headline: 40, primaryText: 125, description: 30 },
-    limitLabels: { primaryText: "125 (synligt före “See More”)" },
-    ctas: ["Läs mer", "Registrera dig", "Kom igång", "Boka nu", "Ladda ner", "Skicka meddelande"]
+/* Meta specs, checked against Meta's Ads Guide and Instagram's help pages 2026-12-22. */
+const SPEC = {
+  tolerance: 0.03,
+  minWidth: 600, recWidth: 1080,
+  maxBytes: { ad: 30 * 1048576, organic: 8 * 1048576 },
+  gridRatio: 3 / 4,
+  safe: { top: 14, bottom: 35, side: 6 },
+  placements: {
+    feed: { label: 'Feed', rec: '1080 × 1350 px (4:5)', ratios: { organic: [['1:1', 1], ['4:5', 0.8], ['3:4', 0.75], ['1.91:1', 1.91]], ad: [['1:1', 1], ['4:5', 0.8], ['1.91:1', 1.91]] } },
+    stories: { label: 'Stories', rec: '1080 × 1920 px (9:16)', ratios: { organic: [['9:16', 0.5625]], ad: [['9:16', 0.5625]] } },
+    reels: { label: 'Reels', rec: '1080 × 1920 px (9:16)', ratios: { organic: [['9:16', 0.5625]], ad: [['9:16', 0.5625]] } }
   },
-  YouTube: {
-    placements: ["In-stream (skippable)", "In-stream (non-skip)", "Shorts", "In-feed", "Bumper 6s"],
-    formats: ["16:9", "9:16", "1:1"],
-    limits: { headline: 15, description: 35 },
-    ctas: ["Läs mer", "Prenumerera", "Besök", "Kom igång"]
+  carousel: { ad: 10, organic: 20 },
+  text: {
+    caption: 2200, fold: 125, hashtags: 5, hashtagsMax: 30, alt: 1000,
+    ad: { feed: { primary: 125, headline: 40, description: 30 }, stories: { primary: 125, headline: 40, description: 30 }, reels: { primary: 40, headline: 55, description: 30 } }
   },
-  TikTok: {
-    placements: ["In-feed", "TopView", "Spark Ad"],
-    formats: ["9:16", "1:1"],
-    limits: { primaryText: 100, headline: 40 },
-    limitLabels: { primaryText: "100 (ad text)", headline: "40 (display name)" },
-    ctas: ["Läs mer", "Registrera dig", "Ladda ner", "Handla nu", "Boka nu"]
-  }
+  cta: ['No button', 'Learn more', 'Shop now', 'Sign up', 'Book now', 'Contact us', 'Download', 'Get offer', 'Get quote', 'Subscribe', 'Watch more', 'Apply now', 'Order now', 'See details', 'Send message', 'Send WhatsApp message', 'Get directions', 'Call now', 'Buy tickets', 'View event', 'Listen now', 'Donate now', 'Explore more', 'Get updates']
 };
-const STATUSES = ["Utkast", "Redo för granskning", "Godkänd", "Ändring begärd"];
-const STATUS_CLASS = { "Utkast": "s-utkast", "Redo för granskning": "s-redo", "Godkänd": "s-godkänd", "Ändring begärd": "s-ändring" };
-const AR_CLASS = { "1:1": "ar-1-1", "4:5": "ar-4-5", "9:16": "ar-9-16", "16:9": "ar-16-9" };
-const ASPECTS = ["1:1", "4:5", "9:16", "16:9"];
-function assetFor(a, fmt) {
-  if (!a.assets) a.assets = [];
-  let s = a.assets.find(x => x.format === fmt);
-  if (!s) { s = { format: fmt, type: "Bild", url: "", data: "" }; a.assets.push(s); }
+const STATUS = {
+  draft: ['Draft', ''], in_review: ['In review', ''], changes_requested: ['Changes requested', '!'],
+  approved: ['Approved', '✓'], published: ['Published', '✓']
+};
+
+/* ---------- helpers ---------- */
+function h(tag, attrs) {
+  const el = document.createElement(tag);
+  if (attrs) for (const k in attrs) {
+    const v = attrs[k];
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style') Object.assign(el.style, v);
+    else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), v);
+    else if (k === 'value' || k === 'checked' || k === 'disabled' || k === 'hidden') el[k] = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (let i = 2; i < arguments.length; i++) add(el, arguments[i]);
+  return el;
+}
+function add(el, c) {
+  if (c == null || c === false) return;
+  if (Array.isArray(c)) c.forEach(function (x) { add(el, x); });
+  else el.appendChild(c.nodeType ? c : document.createTextNode(String(c)));
+}
+function svg(d) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor');
+  s.setAttribute('stroke-width', '1.8'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round');
+  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', d); s.appendChild(p);
   return s;
 }
-
-/* ---------------- State ---------------- */
-let clients = [];                 // [{slug,name}]
-let slug = null;
-let doc = null;                   // current document
-let remoteSnapshot = "";          // JSON string of last-known committed doc
-let filterPlatform = "all", filterStatus = "all", view = "cards";
-let editingId = null;
-
-const $ = (s, r = document) => r.querySelector(s);
-const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const uid = () => "ad_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-const esc = s => (s == null ? "" : String(s)).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const todayISO = () => { const d = new Date(); return d.toISOString().slice(2, 10).replace(/-/g, "-"); };
-
-/* Krymp + komprimera bild till en liten thumbnail-dataURL (preview, ej originalupplösning) */
-function makeThumb(file, maxDim, cb) {
-  const reader = new FileReader();
-  reader.onerror = () => cb(null);
-  reader.onload = () => {
-    const img = new Image();
-    img.onerror = () => cb(null);
-    img.onload = () => {
-      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-      const w = Math.max(1, Math.round(img.width * scale)), h = Math.max(1, Math.round(img.height * scale));
-      const c = document.createElement("canvas"); c.width = w; c.height = h;
-      const ctx = c.getContext("2d"); ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, w, h);
-      ctx.drawImage(img, 0, 0, w, h);
-      try { cb(c.toDataURL("image/jpeg", 0.72)); } catch (e) { cb(null); }
-    };
-    img.src = reader.result;
-  };
-  reader.readAsDataURL(file);
+const IC = {
+  heart: 'M12 20s-7-4.4-7-9.6A4 4 0 0 1 12 8a4 4 0 0 1 7 2.4C19 15.6 12 20 12 20z',
+  comment: 'M20 12a8 8 0 0 1-11.8 7L4 20l1-4.2A8 8 0 1 1 20 12z',
+  send: 'M21 3 10 14M21 3l-7 18-4-7-7-4z',
+  save: 'M6 3h12v18l-6-4.5L6 21z',
+  gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12l2-1-1-3-2 .3-1.5-1.5L17 4l-3-1-1 2h-2L10 3 7 4l.5 2.8L6 8.3 4 8l-1 3 2 1v2l-2 1 1 3 2-.3 1.5 1.5L7 20l3 1 1-2h2l1 2 3-1-.5-2.8 1.5-1.5 2 .3 1-3-2-1z'
+};
+const pad = function (n) { return (n < 10 ? '0' : '') + n; };
+const iso = function (d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+const parse = function (s) { const a = String(s).slice(0, 10).split('-'); return new Date(+a[0], a[1] - 1, +a[2]); };
+const addDays = function (s, n) { const d = parse(s); d.setDate(d.getDate() + n); return iso(d); };
+const monday = function (d) { d = new Date(d.getFullYear(), d.getMonth(), d.getDate()); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return iso(d); };
+function isoWeek(s) {
+  const d = parse(s); d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7));
+  const w1 = new Date(d.getFullYear(), 0, 4);
+  return 1 + Math.round(((d - w1) / 864e5 - 3 + ((w1.getDay() + 6) % 7)) / 7);
 }
-
-function emptyDoc(name, sg) {
-  return { client: { slug: sg, name: name || "" }, campaign: { title: "", period: "", by: "Shiny Happy People", date: todayISO(), version: "v1" }, ads: [] };
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+function fmtRange(w) { const a = parse(w), b = parse(addDays(w, 6)); return a.getDate() + (a.getMonth() !== b.getMonth() ? ' ' + MON[a.getMonth()] : '') + ' to ' + b.getDate() + ' ' + MON[b.getMonth()] + ' ' + b.getFullYear(); }
+function fmtDay(s) { const d = parse(s); return DAY[d.getDay()] + ' ' + d.getDate() + ' ' + MON[d.getMonth()]; }
+function fmtStamp(s) { const d = new Date(s); return d.getDate() + ' ' + MON[d.getMonth()] + ', ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+const uid = function () { return crypto.randomUUID(); };
+const clone = function (o) { return JSON.parse(JSON.stringify(o)); };
+const mb = function (n) { return (n / 1048576).toFixed(1) + ' MB'; };
+function toast(msg) { const t = h('div', { class: 'toast', role: 'status' }, msg); document.body.appendChild(t); setTimeout(function () { t.remove(); }, 2200); }
+function copy(text, what) { navigator.clipboard.writeText(text || '').then(function () { toast((what || 'Text') + ' copied'); }, function () { toast('Could not copy'); }); }
+function dialog(title, body, buttons) {
+  const scrim = h('div', { class: 'scrim' });
+  const close = function () { scrim.remove(); };
+  const foot = h('footer', null, buttons.map(function (b) {
+    return h('button', { class: 'btn ' + (b.cls || ''), onclick: function () { if (!b.run || b.run(close) !== false) { if (!b.keep) close(); } } }, b.label);
+  }));
+  scrim.appendChild(h('div', { class: 'dlg', role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, h('header', null, title), h('div', { class: 'in' }, body), foot));
+  scrim.addEventListener('mousedown', function (e) { if (e.target === scrim) close(); });
+  document.body.appendChild(scrim);
+  const f = scrim.querySelector('input, textarea'); if (f) f.focus();
+  return close;
 }
-function emptyAd() {
-  const now = todayISO();
+function confirmBox(title, text, yes, run) { dialog(title, h('p', null, text), [{ label: 'Cancel' }, { label: yes, cls: 'primary', run: function () { run(); } }]); }
+function statusEl(s) { return h('span', { class: 'status ' + s }, h('span', { class: 'dot' }, STATUS[s][1]), STATUS[s][0]); }
+
+/* ---------- data: demo backend (localStorage) ---------- */
+function demoImage(w, hh, seed) {
+  const c = document.createElement('canvas'); c.width = w / 2; c.height = hh / 2;
+  const x = c.getContext('2d'), g = x.createLinearGradient(0, 0, c.width, c.height);
+  g.addColorStop(0, 'hsl(0 0% ' + (20 + seed * 9) + '%)'); g.addColorStop(1, 'hsl(0 0% ' + (62 - seed * 7) + '%)');
+  x.fillStyle = g; x.fillRect(0, 0, c.width, c.height);
+  x.fillStyle = 'rgba(255,255,255,.16)'; x.beginPath(); x.arc(c.width * (0.3 + seed * 0.1), c.height * 0.42, c.width * 0.22, 0, 7); x.fill();
+  return { url: c.toDataURL('image/jpeg', 0.7), path: '', w: w, h: hh, bytes: 2400000, type: 'image/jpeg', name: 'sample-' + seed + '.jpg', profile: 'sRGB' };
+}
+function demoStore() {
+  let db; try { db = JSON.parse(localStorage.getItem('smp-demo')); } catch (e) {}
+  if (!db) {
+    const c = { id: uid(), name: 'Demo Camera Co', handle: 'democamera', token: 'demo' + uid().replace(/-/g, '') + uid().replace(/-/g, ''), slots: ['Product', 'Repost', 'Reel', 'Open'], archived: false };
+    const w = monday(new Date());
+    const post = function (slot, o) { return Object.assign({ id: uid(), client_id: c.id, week: w, slot: slot, publish_date: addDays(w, slot * 2), publish_time: '09:00', kind: 'organic', placement: 'feed', title: '', data: {}, media: [], notes: '', status: 'draft', approved_by: null, approved_at: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }, o); };
+    const p1 = post(0, { title: 'New lens launch', status: 'in_review', media: [demoImage(1080, 1350, 1), demoImage(1080, 1350, 2)], data: { caption: 'Sharp where it matters. The new 35mm is built for the street, the studio and everything in between.\n\n#photography #35mm #streetphotography', alt: 'A camera with a 35mm lens on a concrete surface.' } });
+    const p2 = post(1, { title: 'Repost: harbour at dawn', status: 'approved', approved_by: 'Anna', approved_at: new Date().toISOString(), media: [demoImage(1080, 1080, 3)], data: { caption: 'Harbour light at dawn, captured by @photographer.\n\n#repost #landscape', credit: '@photographer' } });
+    const p3 = post(2, { title: 'Summer campaign ad', kind: 'ad', placement: 'reels', media: [demoImage(1080, 1920, 4)], data: { primary: 'See what the new sensor can do.', headline: 'Meet the new flagship', description: 'In stores now', cta: 'Learn more', url: 'https://example.com/flagship', video: 'https://example.com/reel' } });
+    db = { clients: [c], posts: [p1, p2, p3], comments: [{ id: uid(), post_id: p1.id, created_at: new Date().toISOString(), author: 'Anna', role: 'client', body: 'Can we mention the launch date in the first line?' }] };
+  }
+  const save = function () { try { localStorage.setItem('smp-demo', JSON.stringify(db)); } catch (e) { toast('Demo storage is full'); } };
+  const ok = function (v) { return Promise.resolve(v == null ? null : clone(v)); };
+  const byToken = function (t) { return db.clients.find(function (c) { return c.token === t && !c.archived; }); };
   return {
-    id: uid(), platform: "Meta", placement: "Feed", campaign: "", name: "", objective: "Awareness",
-    audience: "", region: "Sverige", language: "Svenska", format: "1:1",
-    headline: "", primaryText: "", cta: "Läs mer", url: "",
-    assets: [],
-    budget: "", startDate: "", endDate: "",
-    status: "Utkast", approver: "", approvedDate: "", clientComment: "", notes: "",
-    created: now, updated: now
+    demo: true,
+    me: function () { return ok({ email: 'demo', name: 'Agency' }); },
+    listClients: function () { return ok(db.clients.filter(function (c) { return !c.archived; })); },
+    saveClient: function (c) { c = clone(c); if (!c.id) { c.id = uid(); c.token = uid().replace(/-/g, '') + uid().replace(/-/g, ''); db.clients.push(c); } else db.clients[db.clients.findIndex(function (x) { return x.id === c.id; })] = c; save(); return ok(c); },
+    listPosts: function (cid, week) { const ps = db.posts.filter(function (p) { return p.client_id === cid && p.week === week; }); const ids = ps.map(function (p) { return p.id; }); return ok({ posts: ps, comments: db.comments.filter(function (m) { return ids.indexOf(m.post_id) >= 0; }) }); },
+    savePost: function (p) { p = clone(p); p.updated_at = new Date().toISOString(); if (!p.id) { p.id = uid(); p.created_at = p.updated_at; db.posts.push(p); } else { const i = db.posts.findIndex(function (x) { return x.id === p.id; }); if (i < 0) db.posts.push(p); else db.posts[i] = p; } save(); return ok(p); },
+    deletePost: function (p) { db.posts = db.posts.filter(function (x) { return x.id !== p.id; }); db.comments = db.comments.filter(function (m) { return m.post_id !== p.id; }); save(); return ok(); },
+    addComment: function (pid, author, body) { const m = { id: uid(), post_id: pid, created_at: new Date().toISOString(), author: author, role: 'agency', body: body }; db.comments.push(m); save(); return ok(m); },
+    upload: function (blob) { return new Promise(function (res) { const r = new FileReader(); r.onload = function () { res({ url: r.result, path: '' }); }; r.readAsDataURL(blob); }); },
+    removeFiles: function () { return ok(); },
+    logout: function () { localStorage.removeItem('smp-demo'); location.reload(); },
+    clientGet: function (t) { const c = byToken(t); if (!c) return ok(null); const ps = db.posts.filter(function (p) { return p.client_id === c.id && p.status !== 'draft'; }).map(function (p) { p = clone(p); delete p.notes; return p; }); const ids = ps.map(function (p) { return p.id; }); return ok({ client: { name: c.name, handle: c.handle, slots: c.slots }, posts: ps, comments: db.comments.filter(function (m) { return ids.indexOf(m.post_id) >= 0; }) }); },
+    clientApprove: function (t, pid, name) { const p = db.posts.find(function (x) { return x.id === pid; }); p.status = 'approved'; p.approved_by = name; p.approved_at = new Date().toISOString(); save(); return ok(); },
+    clientComment: function (t, pid, name, body, req) { db.comments.push({ id: uid(), post_id: pid, created_at: new Date().toISOString(), author: name, role: 'client', body: body }); const p = db.posts.find(function (x) { return x.id === pid; }); if (req) { p.status = 'changes_requested'; p.approved_by = null; p.approved_at = null; } save(); return ok(); }
   };
 }
 
-/* ---------------- LocalStorage ---------------- */
-const lsTheme = "sap:theme", lsToken = "sap:token";
-const lsDoc = s => "sap:doc:" + s;
-const lsClients = "sap:clients";
-
-/* ---------------- Boot ---------------- */
-init();
-async function init() {
-  const themeParam = new URLSearchParams(location.search).get("theme");
-  applyTheme(themeParam === "dark" || themeParam === "light" ? themeParam : (localStorage.getItem(lsTheme) || "light"));
-  bindStaticEvents();
-  await loadClients();
-  const params = new URLSearchParams(location.search);
-  slug = params.get("client") || (clients[0] && clients[0].slug) || "demo";
-  await loadDoc(slug);
-  renderClientSwitcher();
-  renderAll();
-}
-
-async function loadClients() {
-  try {
-    const r = await fetch(`data/index.json?ts=${Date.now()}`, { cache: "no-store" });
-    if (r.ok) { const j = await r.json(); clients = j.clients || []; localStorage.setItem(lsClients, JSON.stringify(clients)); return; }
-  } catch (e) {}
-  clients = JSON.parse(localStorage.getItem(lsClients) || "[]");
-}
-
-async function loadDoc(sg) {
-  let remote = null;
-  try {
-    const r = await fetch(`data/${sg}.json?ts=${Date.now()}`, { cache: "no-store" });
-    if (r.ok) remote = await r.json();
-  } catch (e) {}
-  remoteSnapshot = remote ? JSON.stringify(remote) : "";
-  const local = localStorage.getItem(lsDoc(sg));
-  if (local) { try { doc = JSON.parse(local); } catch (e) { doc = remote || emptyDoc("", sg); } }
-  else doc = remote || emptyDoc(clientName(sg), sg);
-  if (!doc.client) doc.client = { slug: sg, name: clientName(sg) };
-  doc.client.slug = sg;
-  if (!doc.ads) doc.ads = [];
-  // migrera ev. äldre annonser med en enda asset till assets[]
-  doc.ads.forEach(a => {
-    if (!Array.isArray(a.assets)) {
-      a.assets = [];
-      if (a.assetData || a.assetUrl) a.assets.push({ format: a.format || "1:1", type: a.assetType || "Bild", url: a.assetUrl || "", data: a.assetData || "" });
-    }
-    delete a.assetData; delete a.assetUrl; delete a.assetType;
-  });
-}
-function clientName(sg) { const c = clients.find(c => c.slug === sg); return c ? c.name : ""; }
-
-/* ---------------- Persistence ---------------- */
-function saveLocal() {
-  doc.client.slug = slug;
-  try { localStorage.setItem(lsDoc(slug), JSON.stringify(doc)); }
-  catch (e) { toast("Kunde inte spara lokalt (lagring full) — minska antal bilder"); }
-  updateDirty();
-}
-function isDirty() { return JSON.stringify(doc) !== remoteSnapshot; }
-function updateDirty() {
-  const el = $("#brandClient");
-  const nm = doc.client.name || "Namnlös kund";
-  el.textContent = isDirty() ? nm + " · osparade ändringar" : nm;
-}
-
-/* ---------------- Theme ---------------- */
-function applyTheme(t) { document.documentElement.setAttribute("data-theme", t); localStorage.setItem(lsTheme, t); }
-function toggleTheme() { applyTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark"); }
-
-/* ---------------- Render ---------------- */
-function renderClientSwitcher() {
-  const sel = $("#clientSwitcher");
-  const known = clients.slice();
-  if (!known.find(c => c.slug === slug)) known.unshift({ slug, name: doc.client.name || slug });
-  sel.innerHTML = known.map(c => `<option value="${esc(c.slug)}" ${c.slug === slug ? "selected" : ""}>${esc(c.name || c.slug)}</option>`).join("");
-}
-
-function renderAll() {
-  // cover
-  $("#covClient").value = doc.client.name || "";
-  $("#covCampaign").value = doc.campaign.title || "";
-  $("#covPeriod").value = doc.campaign.period || "";
-  $("#covBy").value = doc.campaign.by || "";
-  $("#covDate").value = doc.campaign.date || "";
-  $("#covVersion").value = doc.campaign.version || "";
-  $("#footVersion").textContent = [doc.client.name, doc.campaign.title, doc.campaign.version].filter(Boolean).join(" · ");
-  updateDirty();
-  renderSummary();
-  renderAds();
-}
-
-function renderSummary() {
-  const ads = doc.ads;
-  const byP = p => ads.filter(a => a.platform === p).length;
-  const byS = s => ads.filter(a => a.status === s).length;
-  const cards = [
-    ["Annonser", ads.length],
-    ["Meta", byP("Meta")],
-    ["YouTube", byP("YouTube")],
-    ["TikTok", byP("TikTok")],
-    ["Godkända", byS("Godkänd")],
-    ["Väntar", ads.length - byS("Godkänd")]
-  ];
-  $("#summary").innerHTML = cards.map(([l, n]) => `<div class="summary-card"><span class="summary-num">${n}</span><span class="summary-label">${l}</span></div>`).join("");
-}
-
-function visibleAds() {
-  return doc.ads.filter(a =>
-    (filterPlatform === "all" || a.platform === filterPlatform) &&
-    (filterStatus === "all" || a.status === filterStatus));
-}
-
-function renderAds() {
-  const wrap = $("#adsContainer");
-  const ads = visibleAds();
-  $("#emptyState").hidden = doc.ads.length !== 0;
-  if (!doc.ads.length) { wrap.innerHTML = ""; return; }
-
-  if (view === "table") { wrap.innerHTML = tableHTML(ads); bindRowClicks(wrap); return; }
-
-  const order = ["Meta", "YouTube", "TikTok"];
-  const groups = order.filter(p => filterPlatform === "all" || filterPlatform === p);
-  wrap.innerHTML = groups.map(p => {
-    const list = ads.filter(a => a.platform === p);
-    if (!list.length) return "";
-    return `<section class="platform-group">
-      <div class="platform-head"><h2>${p}</h2><span class="count">${list.length} st</span></div>
-      <div class="cards-grid">${list.map(cardHTML).join("")}</div>
-    </section>`;
-  }).join("");
-  bindCardClicks(wrap);
-}
-
-function cardHTML(a) {
-  const media = (a.assets || []).filter(s => s.data || s.url);
-  const primary = media.find(s => s.format === a.format) || media[0] || null;
-  const ar = AR_CLASS[(primary && primary.format) || a.format] || "ar-1-1";
-  const thumb = primary && primary.data ? `<img src="${esc(primary.data)}" alt="">`
-    : primary && primary.url ? `<img src="${esc(primary.url)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph',textContent:'${primary.type === 'Film' ? '▶ FILM' : 'BILD'}'}))">`
-    : `<span class="ph">Ingen asset</span>`;
-  const fmtTags = media.length ? media.map(s => esc(s.format)).join(" · ") : esc(a.format);
-  const meta = [
-    ["Audience", a.audience], ["Region", a.region], ["Mål", a.objective], ["Placering", a.placement]
-  ].filter(([, v]) => v).map(([l, v]) =>
-    `<div class="preview-meta-item"><span class="preview-meta-label">${l}</span><span class="preview-meta-val">${esc(v)}</span></div>`).join("");
-  return `<article class="ad-card" data-id="${a.id}">
-    <div class="preview-thumb ${ar}">
-      <span class="preview-badge">${esc(a.platform)}</span>
-      <span class="preview-ar">${fmtTags}</span>
-      ${thumb}
-    </div>
-    <div class="preview-body">
-      ${a.headline ? `<div class="preview-headline">${esc(a.headline)}</div>` : ""}
-      ${a.primaryText ? `<div class="preview-text">${esc(a.primaryText)}</div>` : ""}
-      ${a.cta ? `<span class="preview-cta">${esc(a.cta)}</span>` : ""}
-      ${meta ? `<div class="preview-meta">${meta}</div>` : ""}
-    </div>
-    <div class="card-foot">
-      <span class="status-chip ${STATUS_CLASS[a.status] || ""}">${esc(a.status)}</span>
-      <span class="card-name">${esc(a.name || a.campaign || "Namnlös")}</span>
-    </div>
-  </article>`;
-}
-
-function tableHTML(ads) {
-  const rows = ads.map(a => `<tr data-id="${a.id}">
-    <td>${esc(a.platform)}</td><td>${esc(a.name || "—")}</td><td>${esc(a.campaign || "—")}</td>
-    <td>${esc(a.headline || "—")}</td><td>${esc(a.audience || "—")}</td><td>${esc(a.region || "—")}</td>
-    <td>${esc(a.format)}</td><td><span class="status-chip ${STATUS_CLASS[a.status] || ""}">${esc(a.status)}</span></td>
-  </tr>`).join("");
-  return `<table class="ads-table"><thead><tr>
-    <th>Plattform</th><th>Annons</th><th>Kampanj</th><th>Rubrik</th><th>Audience</th><th>Region</th><th>Format</th><th>Status</th>
-  </tr></thead><tbody>${rows}</tbody></table>`;
-}
-function bindCardClicks(w) { $$(".ad-card", w).forEach(c => c.onclick = () => openDrawer(c.dataset.id)); }
-function bindRowClicks(w) { $$("tr[data-id]", w).forEach(r => r.onclick = () => openDrawer(r.dataset.id)); }
-
-/* ---------------- Drawer (edit) ---------------- */
-function field(label, html, hint) {
-  return `<div class="field"><label>${label}</label>${html}${hint || ""}</div>`;
-}
-function opts(arr, val) { return arr.map(o => `<option ${o === val ? "selected" : ""}>${esc(o)}</option>`).join(""); }
-
-function openDrawer(id) {
-  const a = doc.ads.find(x => x.id === id);
-  if (!a) return;
-  editingId = id;
-  const pf = PLATFORMS[a.platform];
-  $("#drawerTitle").textContent = (a.name || "Annons") + " · " + a.platform;
-  $("#drawerBody").innerHTML = `
-    <div class="field-row">
-      ${field("Plattform", `<select id="f_platform">${opts(Object.keys(PLATFORMS), a.platform)}</select>`)}
-      ${field("Placering", `<select id="f_placement">${opts(pf.placements, a.placement)}</select>`)}
-    </div>
-    <div class="field-row">
-      ${field("Annonsnamn", `<input id="f_name" value="${esc(a.name)}">`)}
-      ${field("Kampanj", `<input id="f_campaign" value="${esc(a.campaign)}">`)}
-    </div>
-    <div class="field-row">
-      ${field("Mål / funnel", `<select id="f_objective">${opts(["Awareness", "Consideration", "Conversion"], a.objective)}</select>`)}
-      ${field("Format / aspect ratio", `<select id="f_format">${opts(pf.formats, a.format)}</select>`)}
-    </div>
-
-    <div class="field-group-title">Innehåll</div>
-    ${field("Rubrik / headline", `<input id="f_headline" value="${esc(a.headline)}">`, counterHint(a.platform, "headline", a.headline))}
-    ${field("Primary text / beskrivning", `<textarea id="f_primaryText">${esc(a.primaryText)}</textarea>`, counterHint(a.platform, "primaryText", a.primaryText))}
-    <div class="field-row">
-      ${field("CTA", `<select id="f_cta">${opts(pf.ctas, a.cta)}</select>`)}
-      ${field("Destinations-URL", `<input id="f_url" value="${esc(a.url)}" placeholder="https://">`)}
-    </div>
-
-    <div class="field-group-title">Creative-assets per format</div>
-    <p class="field-hint" style="margin:-4px 0 2px">Ladda upp en bild per format. Thumbnail krymps automatiskt. Originalfilen kan länkas i fältet under varje slot.</p>
-    <div class="asset-grid">
-      ${ASPECTS.map(fmt => { const k = fmt.replace(":", "-"); const s = (a.assets || []).find(x => x.format === fmt) || {}; return `
-      <div class="asset-slot">
-        <div class="asset-slot-head"><span class="asset-fmt">${fmt}</span>
-          <select id="f_asset_type_${k}" class="asset-type">${opts(["Bild", "Film"], s.type || "Bild")}</select></div>
-        <div class="asset-thumb" id="f_asset_thumb_${k}" title="Klicka för att ladda upp">
-          <img id="f_asset_prev_${k}" ${s.data ? `src="${esc(s.data)}"` : ""} alt="">
-          <span class="asset-ph" ${s.data ? 'style="display:none"' : ""}>+</span>
-        </div>
-        <input type="file" id="f_asset_file_${k}" accept="image/*" hidden>
-        <input type="text" id="f_asset_url_${k}" value="${esc(s.url || "")}" placeholder="Asset-länk (valfritt)">
-        <button type="button" class="btn btn-ghost asset-clear" id="f_asset_clear_${k}">Rensa</button>
-      </div>`; }).join("")}
-    </div>
-
-    <div class="field-group-title">Targeting</div>
-    ${field("Audience / targeting", `<textarea id="f_audience">${esc(a.audience)}</textarea>`)}
-    <div class="field-row">
-      ${field("Region / geo", `<input id="f_region" value="${esc(a.region)}">`)}
-      ${field("Språk", `<input id="f_language" value="${esc(a.language)}">`)}
-    </div>
-
-    <div class="field-group-title">Schema &amp; budget</div>
-    <div class="field-row">
-      ${field("Start", `<input id="f_startDate" value="${esc(a.startDate)}" placeholder="ÅÅ-MM-DD">`)}
-      ${field("Slut", `<input id="f_endDate" value="${esc(a.endDate)}" placeholder="ÅÅ-MM-DD">`)}
-    </div>
-    ${field("Budget (valfritt)", `<input id="f_budget" value="${esc(a.budget)}" placeholder="t.ex. 15 000 SEK">`)}
-
-    <div class="field-group-title">Status &amp; godkännande</div>
-    ${field("Status", `<select id="f_status">${opts(STATUSES, a.status)}</select>`)}
-    <div class="field-row">
-      ${field("Godkännare", `<input id="f_approver" value="${esc(a.approver)}">`)}
-      ${field("Godkänt datum", `<input id="f_approvedDate" value="${esc(a.approvedDate)}" placeholder="ÅÅ-MM-DD">`)}
-    </div>
-    ${field("Kundkommentar", `<textarea id="f_clientComment">${esc(a.clientComment)}</textarea>`)}
-    ${field("Interna anteckningar", `<textarea id="f_notes">${esc(a.notes)}</textarea>`)}
-  `;
-  // live: platform change updates placements/formats/ctas/counters
-  $("#f_platform").onchange = e => { a.platform = e.target.value; a.placement = PLATFORMS[a.platform].placements[0]; pullForm(a); openDrawer(id); };
-  ["headline", "primaryText"].forEach(k => {
-    const el = $("#f_" + k); if (!el) return;
-    el.oninput = () => { const old = el.closest(".field").querySelector(".counter"); if (old) old.outerHTML = counterEl(a.platform, k, el.value); };
-  });
-  // asset-slots per format
-  ASPECTS.forEach(fmt => {
-    const k = fmt.replace(":", "-");
-    const fileEl = $("#f_asset_file_" + k), prev = $("#f_asset_prev_" + k), box = $("#f_asset_thumb_" + k);
-    const ph = box ? box.querySelector(".asset-ph") : null;
-    if (box && fileEl) box.onclick = () => fileEl.click();
-    if (fileEl) fileEl.onchange = ev => {
-      const file = ev.target.files[0]; if (!file) return;
-      makeThumb(file, 1000, url => {
-        if (!url) { alert("Kunde inte läsa bilden."); return; }
-        assetFor(a, fmt).data = url;
-        if (prev) prev.src = url; if (ph) ph.style.display = "none";
-        saveLocal(); renderAds();
+/* ---------- data: Supabase backend ---------- */
+function liveStore() {
+  const sb = window.supabase.createClient(CFG.url, CFG.key);
+  const un = function (r) { if (r.error) throw new Error(r.error.message || 'Something went wrong'); return r.data; };
+  const COLS = ['id', 'client_id', 'week', 'slot', 'publish_date', 'publish_time', 'kind', 'placement', 'title', 'data', 'media', 'notes', 'status', 'approved_by', 'approved_at'];
+  return {
+    sb: sb,
+    me: function () {
+      return sb.auth.getSession().then(function (r) {
+        const s = r.data && r.data.session; if (!s) return null;
+        return sb.from('smp_users').select('email,name').eq('email', String(s.user.email).toLowerCase()).maybeSingle().then(function (q) { return q.data ? q.data : { denied: true, email: s.user.email }; });
       });
-    };
-    const urlEl = $("#f_asset_url_" + k);
-    if (urlEl) urlEl.oninput = () => { assetFor(a, fmt).url = urlEl.value; saveLocal(); renderAds(); };
-    const typeEl = $("#f_asset_type_" + k);
-    if (typeEl) typeEl.onchange = () => { assetFor(a, fmt).type = typeEl.value; saveLocal(); renderAds(); };
-    const clr = $("#f_asset_clear_" + k);
-    if (clr) clr.onclick = () => { const s = assetFor(a, fmt); s.data = ""; if (prev) prev.removeAttribute("src"); if (ph) ph.style.display = ""; saveLocal(); renderAds(); };
-  });
-
-  $("#drawer").hidden = false; $("#drawerBackdrop").hidden = false;
-}
-
-function counterEl(platform, key, val) {
-  const lim = PLATFORMS[platform].limits[key];
-  if (!lim) return `<span class="field-hint"></span>`;
-  const lblMap = PLATFORMS[platform].limitLabels || {};
-  const lbl = lblMap[key] || lim;
-  const over = (val || "").length > lim;
-  return `<span class="counter ${over ? "over" : ""}">${(val || "").length} / ${lbl}</span>`;
-}
-function counterHint(platform, key, val) {
-  return PLATFORMS[platform].limits[key] ? counterEl(platform, key, val) : "";
-}
-
-function pullForm(a) {
-  const g = id => { const el = $("#f_" + id); return el ? el.value : a[id]; };
-  ["placement", "name", "campaign", "objective", "format", "headline", "primaryText", "cta", "url",
-   "audience", "region", "language", "startDate", "endDate", "budget",
-   "status", "approver", "approvedDate", "clientComment", "notes"].forEach(k => { const el = $("#f_" + k); if (el) a[k] = el.value; });
-  a.updated = todayISO();
-}
-
-function closeDrawer() { $("#drawer").hidden = true; $("#drawerBackdrop").hidden = true; editingId = null; }
-function saveDrawer() {
-  const a = doc.ads.find(x => x.id === editingId); if (!a) return;
-  pullForm(a);
-  saveLocal(); renderAll(); closeDrawer(); toast("Annons sparad lokalt");
-}
-function deleteAd() {
-  if (!editingId) return;
-  if (!confirm("Ta bort den här annonsen?")) return;
-  doc.ads = doc.ads.filter(x => x.id !== editingId);
-  saveLocal(); renderAll(); closeDrawer(); toast("Annons borttagen");
-}
-
-/* ---------------- Add ad / client ---------------- */
-function addAd() {
-  const a = emptyAd();
-  if (filterPlatform !== "all") a.platform = filterPlatform, a.placement = PLATFORMS[filterPlatform].placements[0], a.format = PLATFORMS[filterPlatform].formats[0];
-  doc.ads.push(a); saveLocal(); renderAll(); openDrawer(a.id);
-}
-function addClient() {
-  const name = prompt("Kundnamn?"); if (!name) return;
-  const sg = name.toLowerCase().trim().replace(/[åä]/g, "a").replace(/ö/g, "o").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  if (!sg) return;
-  if (!clients.find(c => c.slug === sg)) clients.push({ slug: sg, name });
-  localStorage.setItem(lsClients, JSON.stringify(clients));
-  location.search = "?client=" + encodeURIComponent(sg);
-}
-
-/* ---------------- Cover inputs ---------------- */
-function bindCover() {
-  const map = { covClient: ["client", "name"], covCampaign: ["campaign", "title"], covPeriod: ["campaign", "period"], covBy: ["campaign", "by"], covDate: ["campaign", "date"], covVersion: ["campaign", "version"] };
-  Object.entries(map).forEach(([id, [a, b]]) => {
-    $("#" + id).oninput = e => { doc[a][b] = e.target.value; if (id === "covClient") { const c = clients.find(c => c.slug === slug); if (c) c.name = e.target.value; renderClientSwitcher(); } saveLocal(); $("#footVersion").textContent = [doc.client.name, doc.campaign.title, doc.campaign.version].filter(Boolean).join(" · "); };
-  });
-}
-
-/* ---------------- Export / Import / Print ---------------- */
-function exportJSON() {
-  const blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `${slug}-${(doc.campaign.version || "v1")}.json`;
-  a.click(); URL.revokeObjectURL(a.href);
-}
-function importJSON(file) {
-  const r = new FileReader();
-  r.onload = () => { try { doc = JSON.parse(r.result); if (!doc.ads) doc.ads = []; if (!doc.client) doc.client = { slug, name: "" }; saveLocal(); renderClientSwitcher(); renderAll(); toast("Importerat"); } catch (e) { alert("Kunde inte läsa JSON-filen."); } };
-  r.readAsText(file);
-}
-
-/* ---------------- GitHub save ---------------- */
-function utf8ToB64(str) { return btoa(unescape(encodeURIComponent(str))); }
-async function ghGetSha(path) {
-  const r = await fetch(`https://api.github.com/repos/${GH.owner}/${GH.repo}/contents/${path}?ref=${GH.branch}`, { headers: ghHeaders() });
-  if (r.status === 200) { const j = await r.json(); return j.sha; }
-  return null;
-}
-function ghHeaders() { return { "Authorization": "Bearer " + localStorage.getItem(lsToken), "Accept": "application/vnd.github+json" }; }
-async function ghPut(path, contentStr, message) {
-  const sha = await ghGetSha(path);
-  const body = { message, content: utf8ToB64(contentStr), branch: GH.branch };
-  if (sha) body.sha = sha;
-  const r = await fetch(`https://api.github.com/repos/${GH.owner}/${GH.repo}/contents/${path}`, { method: "PUT", headers: ghHeaders(), body: JSON.stringify(body) });
-  if (!r.ok) throw new Error((await r.json()).message || r.statusText);
-}
-
-function openTokenModal() {
-  const existing = localStorage.getItem(lsToken);
-  if (existing) { doSave(); return; }
-  $("#tokenBackdrop").hidden = false; $("#tokenInput").focus();
-}
-async function doSave() {
-  const btn = $("#saveBtn"); btn.disabled = true; const orig = btn.textContent; btn.textContent = "Sparar…";
-  try {
-    // ensure client in index
-    if (!clients.find(c => c.slug === slug)) clients.push({ slug, name: doc.client.name || slug });
-    else { const c = clients.find(c => c.slug === slug); c.name = doc.client.name || c.name; }
-    await ghPut(`data/${slug}.json`, JSON.stringify(doc, null, 2), `Update ${slug} (${doc.campaign.version || ""})`);
-    await ghPut(`data/index.json`, JSON.stringify({ clients }, null, 2), `Update client index`);
-    remoteSnapshot = JSON.stringify(doc);
-    localStorage.setItem(lsClients, JSON.stringify(clients));
-    updateDirty();
-    toast("Sparat till GitHub · live-länk uppdaterad");
-  } catch (e) {
-    alert("Kunde inte spara: " + e.message + "\n\nKontrollera att din token har Contents: Read and write på repot.");
-  } finally { btn.disabled = false; btn.textContent = orig; }
-}
-
-/* ---------------- Misc ---------------- */
-let toastT;
-function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 2600); }
-
-function bindStaticEvents() {
-  $("#themeBtn").onclick = toggleTheme;
-  $("#addAdBtn").onclick = addAd;
-  $("#addClientBtn").onclick = addClient;
-  $("#exportBtn").onclick = exportJSON;
-  $("#importBtn").onclick = () => $("#importFile").click();
-  $("#importFile").onchange = e => { if (e.target.files[0]) importJSON(e.target.files[0]); };
-  $("#printBtn").onclick = () => window.print();
-  $("#saveBtn").onclick = openTokenModal;
-  $("#drawerClose").onclick = closeDrawer;
-  $("#drawerBackdrop").onclick = closeDrawer;
-  $("#saveAdBtn").onclick = saveDrawer;
-  $("#deleteAdBtn").onclick = deleteAd;
-  $("#clientSwitcher").onchange = e => { location.search = "?client=" + encodeURIComponent(e.target.value); };
-  // token modal
-  $("#tokenCancel").onclick = () => $("#tokenBackdrop").hidden = true;
-  $("#tokenSave").onclick = () => {
-    const v = $("#tokenInput").value.trim(); if (!v) return;
-    localStorage.setItem(lsToken, v);
-    if (!$("#tokenRemember").checked) window.addEventListener("beforeunload", () => localStorage.removeItem(lsToken));
-    $("#tokenBackdrop").hidden = true; doSave();
+    },
+    login: function (email) { return sb.auth.signInWithOtp({ email: email, options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: true } }).then(un); },
+    logout: function () { sb.auth.signOut().then(function () { location.reload(); }); },
+    listClients: function () { return sb.from('smp_clients').select('*').eq('archived', false).order('name').then(un); },
+    saveClient: function (c) { const row = { name: c.name, handle: c.handle, slots: c.slots, archived: !!c.archived }; return (c.id ? sb.from('smp_clients').update(row).eq('id', c.id) : sb.from('smp_clients').insert(row)).select().single().then(un); },
+    listPosts: function (cid, week) {
+      return sb.from('smp_posts').select('*').eq('client_id', cid).eq('week', week).order('created_at').then(un).then(function (ps) {
+        if (!ps.length) return { posts: ps, comments: [] };
+        return sb.from('smp_comments').select('*').in('post_id', ps.map(function (p) { return p.id; })).order('created_at').then(un).then(function (cs) { return { posts: ps, comments: cs }; });
+      });
+    },
+    savePost: function (p) { const row = { updated_at: new Date().toISOString() }; COLS.forEach(function (k) { if (p[k] !== undefined) row[k] = p[k]; }); if (!row.id) delete row.id; return sb.from('smp_posts').upsert(row).select().single().then(un); },
+    deletePost: function (p) { const self = this; return sb.from('smp_posts').delete().eq('id', p.id).then(un).then(function () { return self.removeFiles((p.media || []).map(function (m) { return m.path; })); }); },
+    addComment: function (pid, author, body) { return sb.from('smp_comments').insert({ post_id: pid, author: author, role: 'agency', body: body }).select().single().then(un); },
+    upload: function (blob, cid) { const path = cid + '/' + uid() + '.jpg'; return sb.storage.from(CFG.bucket).upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000' }).then(un).then(function () { return { path: path, url: sb.storage.from(CFG.bucket).getPublicUrl(path).data.publicUrl }; }); },
+    removeFiles: function (paths) { paths = (paths || []).filter(Boolean); return paths.length ? sb.storage.from(CFG.bucket).remove(paths).then(function () {}) : Promise.resolve(); },
+    clientGet: function (t) { return sb.rpc('smp_client_get', { p_token: t }).then(un); },
+    clientApprove: function (t, pid, name) { return sb.rpc('smp_client_approve', { p_token: t, p_post: pid, p_name: name }).then(un); },
+    clientComment: function (t, pid, name, body, req) { return sb.rpc('smp_client_comment', { p_token: t, p_post: pid, p_name: name, p_body: body, p_request: !!req }).then(un); }
   };
-  // filters
-  $("#platformFilter").onclick = e => { const b = e.target.closest("[data-filter]"); if (!b) return; filterPlatform = b.dataset.filter; setActive("#platformFilter", b); renderAds(); };
-  $("#statusFilter").onclick = e => { const b = e.target.closest("[data-status]"); if (!b) return; filterStatus = b.dataset.status; setActive("#statusFilter", b); renderAds(); };
-  $(".view-toggle").onclick = e => { const b = e.target.closest("[data-view]"); if (!b) return; view = b.dataset.view; setActive(".view-toggle", b); renderAds(); };
-  document.addEventListener("keydown", e => { if (e.key === "Escape") { closeDrawer(); $("#tokenBackdrop").hidden = true; } });
-  bindCover();
 }
-function setActive(scope, btn) { $$(scope + " .chip-btn").forEach(x => x.classList.remove("is-active")); btn.classList.add("is-active"); }
+
+/* ---------- images ---------- */
+function profileOf(file) {
+  return file.slice(0, 262144).arrayBuffer().then(function (buf) {
+    const s = new TextDecoder('latin1').decode(new Uint8Array(buf)).replace(/\0/g, '');
+    if (/Adobe RGB/i.test(s)) return 'Adobe RGB'; if (/Display P3/i.test(s)) return 'Display P3'; if (/ProPhoto/i.test(s)) return 'ProPhoto RGB';
+    return /sRGB/i.test(s) ? 'sRGB' : '';
+  }).catch(function () { return ''; });
+}
+function readImage(file) {
+  return new Promise(function (res, rej) {
+    const url = URL.createObjectURL(file), im = new Image();
+    im.onload = function () { res(im); }; im.onerror = function () { rej(new Error(file.name + ' is not an image the browser can read')); }; im.src = url;
+  });
+}
+function prepare(file) { // measures the original, uploads a preview copy
+  return Promise.all([readImage(file), profileOf(file)]).then(function (r) {
+    const im = r[0], w = im.naturalWidth, hh = im.naturalHeight, k = Math.min(1, 2000 / Math.max(w, hh));
+    const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(hh * k);
+    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(im.src);
+    return new Promise(function (res) { c.toBlob(function (b) { res({ blob: b, meta: { w: w, h: hh, bytes: file.size, type: file.type, name: file.name, profile: r[1] } }); }, 'image/jpeg', 0.88); });
+  });
+}
+
+/* ---------- checks ---------- */
+function ratioName(r) { const known = [['1:1', 1], ['4:5', 0.8], ['3:4', 0.75], ['2:3', 2 / 3], ['9:16', 0.5625], ['16:9', 16 / 9], ['3:2', 1.5], ['4:3', 4 / 3], ['5:4', 1.25], ['1.91:1', 1.91]]; for (const k of known) if (Math.abs(r - k[1]) / k[1] <= SPEC.tolerance) return k[0]; return r.toFixed(2) + ':1'; }
+function hashtags(t) { return ((t || '').match(/#[\p{L}\p{N}_]+/gu) || []).length; }
+function limits(post) { return SPEC.text.ad[post.placement]; }
+function checks(post) {
+  const out = [], P = SPEC.placements[post.placement], d = post.data || {}, media = post.media || [], ad = post.kind === 'ad';
+  const push = function (level, text) { out.push({ level: level, text: text }); };
+  const ratios = P.ratios[post.kind], names = ratios.map(function (r) { return r[0]; }).join(', ');
+  const isVideo = post.placement === 'reels', what = isVideo ? 'Cover' : 'Image';
+  if (!media.length) push('fail', isVideo ? 'Add a cover image (' + P.rec + ').' : 'Add an image (' + P.rec + ').');
+  media.forEach(function (m, i) {
+    const n = media.length > 1 ? what + ' ' + (i + 1) : what, r = m.w / m.h;
+    const hit = ratios.find(function (x) { return Math.abs(r - x[1]) / x[1] <= SPEC.tolerance; });
+    if (hit) push('ok', n + ': ' + m.w + ' × ' + m.h + ' px, ' + hit[0] + '.');
+    else push('fail', n + ': ' + m.w + ' × ' + m.h + ' px is ' + ratioName(r) + '. ' + P.label + ' needs ' + names + '.');
+    if (m.w < SPEC.minWidth) push('fail', n + ' is ' + m.w + ' px wide. Minimum is ' + SPEC.minWidth + ' px.');
+    else if (m.w < SPEC.recWidth) push('warn', n + ' is ' + m.w + ' px wide. Recommended is at least ' + SPEC.recWidth + ' px.');
+    if (m.bytes > SPEC.maxBytes[post.kind]) push('fail', n + ' is ' + mb(m.bytes) + '. Maximum is ' + mb(SPEC.maxBytes[post.kind]) + '.');
+    if (m.type && !/jpeg|png/.test(m.type)) push('warn', n + ' is ' + m.type.replace('image/', '').toUpperCase() + '. Use JPG or PNG.');
+    if (m.profile && m.profile !== 'sRGB') push('warn', n + ' uses ' + m.profile + '. Export in sRGB so colours stay the same.');
+  });
+  if (media.length > 1) {
+    if (post.placement !== 'feed') push('warn', P.label + ' uses one image. Only the first is shown.');
+    else {
+      if (media.length > SPEC.carousel[post.kind]) push('fail', 'Carousel has ' + media.length + ' images. Maximum is ' + SPEC.carousel[post.kind] + '.');
+      const r0 = media[0].w / media[0].h;
+      if (media.some(function (m) { return Math.abs(m.w / m.h - r0) / r0 > SPEC.tolerance; })) push('warn', 'Carousel images have different aspect ratios. All are cropped to the first image.');
+    }
+  }
+  if (post.placement !== 'feed' && media.length) push('info', 'Turn on Safe zones in the preview. Keep text and logos out of the marked areas.');
+  if (post.placement === 'feed' && media.length) push('info', 'Turn on Profile grid to see the 3:4 crop used on the profile.');
+  if (isVideo && !d.video) push('warn', 'Add a link to the video.');
+  if (ad) {
+    const L = limits(post);
+    if (!d.primary) push('fail', 'Primary text is missing.'); else if (d.primary.length > L.primary) push('warn', 'Primary text is ' + d.primary.length + ' characters. It may be cut off after ' + L.primary + '.');
+    if (!d.headline) push('warn', 'Headline is missing.'); else if (d.headline.length > L.headline) push('warn', 'Headline is ' + d.headline.length + ' characters. It may be cut off after ' + L.headline + '.');
+    if (d.description && d.description.length > L.description) push('warn', 'Description is ' + d.description.length + ' characters. It may be cut off after ' + L.description + '.');
+    if (!d.url) push('fail', 'Website URL is missing.'); else if (!/^https:\/\/\S+\.\S+/.test(d.url)) push('warn', 'Website URL should start with https://');
+    if (!d.cta) push('warn', 'Choose a call to action.');
+  } else {
+    const T = SPEC.text;
+    if (!d.caption) push(post.placement === 'stories' ? 'info' : 'warn', post.placement === 'stories' ? 'Stories have no caption. Add one only as a note to the client.' : 'Caption is missing.');
+    else {
+      if (d.caption.length > T.caption) push('fail', 'Caption is ' + d.caption.length + ' characters. Maximum is ' + T.caption + '.');
+      const n = hashtags(d.caption);
+      if (n > T.hashtagsMax) push('fail', n + ' hashtags. Maximum is ' + T.hashtagsMax + '.'); else if (n > T.hashtags) push('warn', n + ' hashtags. Instagram recommends up to ' + T.hashtags + '.');
+    }
+    if (post.placement === 'feed' && media.length && !d.alt) push('info', 'Alt text is empty. It helps people who use screen readers.');
+  }
+  return out;
+}
+function issues(post) { return checks(post).filter(function (c) { return c.level === 'fail'; }).length; }
+
+/* ---------- preview ---------- */
+function folded(lead, text, limit, moreLabel, cls) {
+  const box = h('div', { class: 'pv-text ' + (cls || '') });
+  const draw = function (open) {
+    box.textContent = '';
+    if (lead) add(box, [h('b', null, lead), ' ']);
+    if (!text) { add(box, h('span', { style: { color: '#777' } }, 'No text yet')); return; }
+    if (open || text.length <= limit) add(box, text);
+    else add(box, [text.slice(0, limit).trimEnd() + '… ', h('button', { class: 'fold', onclick: function () { draw(true); } }, moreLabel)]);
+  };
+  draw(false); return box;
+}
+function preview(post, client, o) {
+  const d = post.data || {}, media = post.media || [], ad = post.kind === 'ad', P = post.placement;
+  const handle = client.handle || client.name.toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const idx = Math.max(0, Math.min(o.index || 0, media.length - 1)), m = P === 'feed' ? media[idx] : media[0];
+  const text = ad ? d.primary : d.caption, cta = d.cta && d.cta !== 'No button' ? d.cta : '';
+  const tall = P !== 'feed', ratio = tall ? 9 / 16 : (media[0] ? Math.max(0.75, Math.min(1.91, media[0].w / media[0].h)) : 0.8);
+  const box = h('div', { class: 'pv-media', style: { aspectRatio: String(ratio) } });
+  if (m) box.appendChild(h('img', { src: m.url, alt: d.alt || '' })); else box.appendChild(h('div', { class: 'ph' }, 'No media yet'));
+  if (!tall && media.length > 1) {
+    box.appendChild(h('span', { class: 'pv-count' }, (idx + 1) + '/' + media.length));
+    if (idx > 0) box.appendChild(h('button', { class: 'pv-nav l', 'aria-label': 'Previous image', onclick: function () { o.onIndex(idx - 1); } }, '‹'));
+    if (idx < media.length - 1) box.appendChild(h('button', { class: 'pv-nav r', 'aria-label': 'Next image', onclick: function () { o.onIndex(idx + 1); } }, '›'));
+  }
+  if (d.video && m) box.appendChild(h('span', { class: 'pv-play' }, '▶'));
+  const av = h('span', { class: 'pv-av' }, (client.name || '?').slice(0, 1).toUpperCase());
+  if (tall) {
+    const who = h('div', { class: 'who' }, av, h('span', null, handle, ' ', h('small', null, ad ? 'Sponsored' : (P === 'stories' ? '2h' : ''))));
+    const over = h('div', { class: 'pv-over' });
+    if (P === 'stories') add(over, [h('div', null, h('div', { class: 'bars' }, h('i', { class: 'on' }), h('i'), h('i')), who), h('div', { class: 'bottom' }, ad ? (cta ? h('span', { class: 'chip' }, cta) : null) : h('span', { class: 'reply' }, 'Send message'))]);
+    else add(over, [h('div'), h('div', { class: 'rail' }, svg(IC.heart), svg(IC.comment), svg(IC.send)), h('div', { class: 'bottom' }, who, text ? h('div', { class: 'cap' }, text) : null, ad && cta ? h('span', { class: 'wide' }, cta) : null)]);
+    box.appendChild(over);
+  }
+  if (o.safe && tall) {
+    const s = SPEC.safe;
+    add(box, [h('div', { class: 'zone z-top', style: { height: s.top + '%' } }, h('span', null, 'Keep clear ' + s.top + '%')), h('div', { class: 'zone z-bottom', style: { height: s.bottom + '%' } }, h('span', null, 'Keep clear ' + s.bottom + '%')),
+      h('div', { class: 'zone z-left', style: { width: s.side + '%' } }), h('div', { class: 'zone z-right', style: { width: s.side + '%' } })]);
+  }
+  if (o.grid && m) {
+    const g = SPEC.gridRatio, st = ratio > g ? { top: '0', bottom: '0', width: (g / ratio * 100) + '%', left: ((1 - g / ratio) * 50) + '%' } : { left: '0', right: '0', height: (ratio / g * 100) + '%', top: ((1 - ratio / g) * 50) + '%' };
+    box.appendChild(h('div', { class: 'gridcrop', style: st }, h('span', null, 'Profile grid 3:4')));
+  }
+  if (tall) return h('div', { class: 'pv tall' }, box);
+  const dots = media.length > 1 ? h('div', { class: 'pv-dots' }, media.map(function (x, i) { return h('i', { class: i === idx ? 'on' : '' }); })) : null;
+  if (o.platform === 'fb') {
+    let host = ''; try { host = new URL(d.url).hostname.replace(/^www\./, ''); } catch (e) {}
+    return h('div', { class: 'pv' },
+      h('div', { class: 'pv-head' }, av, h('div', null, h('b', null, client.name), h('small', null, ad ? 'Sponsored' : 'Just now')), h('span', { class: 'more' }, '•••')),
+      folded('', text, SPEC.text.fold, 'See more', 'top'), box,
+      ad ? h('div', { class: 'pv-cta' }, h('div', { class: 'tx' }, h('div', { class: 'dom' }, host || 'website'), h('div', { class: 'hl' }, d.headline || 'Headline'), d.description ? h('div', { class: 'ds' }, d.description) : null), cta ? h('span', { class: 'bt' }, cta) : null) : null,
+      h('div', { class: 'pv-fbacts' }, h('span', null, 'Like'), h('span', null, 'Comment'), h('span', null, 'Share')));
+  }
+  return h('div', { class: 'pv' },
+    h('div', { class: 'pv-head' }, av, h('div', null, h('b', null, handle), ad ? h('small', null, 'Sponsored') : null), h('span', { class: 'more' }, '•••')),
+    box, ad && cta ? h('div', { class: 'pv-cta ig' }, h('span', null, cta), h('span', null, '›')) : null,
+    h('div', { class: 'pv-acts' }, svg(IC.heart), svg(IC.comment), svg(IC.send), h('span', { class: 'sp' }, svg(IC.save))), dots,
+    folded(handle, text, SPEC.text.fold, 'more'));
+}
+function previewPane(post, client, getOpts) { // preview with its own toggles, used in editor and client view
+  const st = { platform: 'ig', safe: post.placement !== 'feed', grid: false, index: 0 };
+  const wrap = h('div', { style: { display: 'grid', gap: '12px', justifyItems: 'center', width: '100%' } });
+  const draw = function () {
+    wrap.textContent = '';
+    const tools = h('div', { class: 'tools' });
+    if (post.placement === 'feed') tools.appendChild(h('div', { class: 'seg', role: 'group', 'aria-label': 'Preview' }, [['ig', 'Instagram'], ['fb', 'Facebook']].map(function (p) { return h('button', { 'aria-pressed': String(st.platform === p[0]), onclick: function () { st.platform = p[0]; draw(); } }, p[1]); })));
+    else tools.appendChild(h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.safe, onchange: function (e) { st.safe = e.target.checked; draw(); } }), 'Safe zones'));
+    tools.appendChild(h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.grid, onchange: function (e) { st.grid = e.target.checked; draw(); } }), 'Profile grid'));
+    add(wrap, [tools, preview(post, client, Object.assign({ onIndex: function (i) { st.index = i; draw(); } }, st))]);
+    const v = (post.data || {}).video;
+    if (v && /^https?:\/\//.test(v)) wrap.appendChild(h('a', { class: 'btn', href: v, target: '_blank', rel: 'noopener noreferrer' }, 'Open video ↗'));
+  };
+  draw(); wrap.redraw = draw; wrap.state = st; return wrap;
+}
+
+/* ---------- app state ---------- */
+const params = new URLSearchParams(location.search);
+const DEMO = params.has('demo'), TOKEN = params.get('c');
+const api = DEMO ? demoStore() : liveStore();
+const root = document.getElementById('app');
+const S = { me: null, clients: [], client: null, week: sessionStorage.getItem('smp-week') || monday(new Date()), posts: [], comments: [] };
+function fail(e) { console.error(e); toast(e && e.message ? e.message : 'Something went wrong'); }
+function show() { root.textContent = ''; for (let i = 0; i < arguments.length; i++) add(root, arguments[i]); window.scrollTo(0, 0); }
+function weekNav(week, go) {
+  return h('div', { class: 'weeknav' },
+    h('button', { class: 'btn icon', 'aria-label': 'Previous week', onclick: function () { go(addDays(week, -7)); } }, '‹'),
+    h('div', { class: 'wk' }, 'Week ' + isoWeek(week), h('small', null, fmtRange(week))),
+    h('button', { class: 'btn icon', 'aria-label': 'Next week', onclick: function () { go(addDays(week, 7)); } }, '›'),
+    week !== monday(new Date()) ? h('button', { class: 'btn ghost', onclick: function () { go(monday(new Date())); } }, 'This week') : null);
+}
+function clientLink(c) { return location.origin + location.pathname + '?' + (DEMO ? 'demo&' : '') + 'c=' + c.token; }
+
+/* ---------- admin: week view ---------- */
+function loadWeek() {
+  if (!S.client) return Promise.resolve(planner());
+  sessionStorage.setItem('smp-week', S.week);
+  return api.listPosts(S.client.id, S.week).then(function (r) { S.posts = r.posts; S.comments = r.comments; planner(); }).catch(fail);
+}
+function topBar(extra) {
+  const sel = h('select', { 'aria-label': 'Client', onchange: function (e) { if (e.target.value === '+') { e.target.value = S.client ? S.client.id : ''; clientDialog(null); return; } S.client = S.clients.find(function (c) { return c.id === e.target.value; }); localStorage.setItem('smp-client', S.client.id); loadWeek(); } },
+    S.clients.map(function (c) { return h('option', { value: c.id }, c.name); }), h('option', { value: '+' }, '+ New client…'));
+  if (S.client) sel.value = S.client.id;
+  return h('div', { class: 'bar' }, h('span', { class: 'brand' }, 'SoMe Planner'), S.clients.length ? sel : null, extra, h('span', { class: 'grow' }),
+    DEMO ? h('span', { class: 'demo-flag' }, 'Demo data') : null,
+    S.client ? h('button', { class: 'btn', onclick: function () { copy(clientLink(S.client), 'Client link'); } }, 'Copy client link') : null,
+    S.client ? h('button', { class: 'btn icon', 'aria-label': 'Client settings', title: 'Client settings', onclick: function () { clientDialog(S.client); } }, svg(IC.gear)) : null,
+    h('button', { class: 'btn ghost', onclick: function () { api.logout(); } }, DEMO ? 'Reset demo' : 'Log out'));
+}
+function card(p) {
+  const m = (p.media || [])[0], n = S.comments.filter(function (c) { return c.post_id === p.id; }).length, bad = issues(p);
+  return h('button', { class: 'card', onclick: function () { editor(p); } },
+    h('div', { class: 'thumb', style: m ? { backgroundImage: 'url("' + m.url + '")' } : null }, m ? null : 'No media yet', h('span', { class: 'tag' }, (p.kind === 'ad' ? 'Ad · ' : '') + SPEC.placements[p.placement].label)),
+    h('div', { class: 'meta' }, h('div', { class: 't' }, p.title || 'Untitled post'),
+      h('div', { class: 'd' }, h('span', null, p.publish_date ? fmtDay(p.publish_date) + (p.publish_time ? ' ' + p.publish_time : '') : 'No date'), n ? h('span', null, n + (n === 1 ? ' comment' : ' comments')) : null, bad ? h('span', null, '▲ ' + bad + (bad === 1 ? ' issue' : ' issues')) : null),
+      statusEl(p.status)));
+}
+function newPost(slot) {
+  api.savePost({ client_id: S.client.id, week: S.week, slot: slot, publish_date: null, publish_time: '', kind: 'organic', placement: slot != null && /reel/i.test(S.client.slots[slot]) ? 'reels' : 'feed', title: '', data: {}, media: [], notes: '', status: 'draft' })
+    .then(function (p) { S.posts.push(p); editor(p); }).catch(fail);
+}
+function planner() {
+  if (!S.clients.length) return show(topBar(), h('div', { class: 'empty' }, h('h2', null, 'Add your first client'), h('p', null, 'Each client gets a weekly plan and a private link for approvals.'), h('button', { class: 'btn primary', onclick: function () { clientDialog(null); } }, 'New client')));
+  const slots = S.client.slots || [], inSlot = function (i) { return S.posts.filter(function (p) { return p.slot === i; }); };
+  const extras = S.posts.filter(function (p) { return p.slot == null || p.slot >= slots.length; });
+  const count = function (s) { return S.posts.filter(function (p) { return p.status === s; }).length; };
+  const filled = slots.filter(function (x, i) { return inSlot(i).length; }).length;
+  show(topBar(weekNav(S.week, function (w) { S.week = w; loadWeek(); })),
+    h('div', { class: 'page' },
+      h('div', { class: 'summary' }, h('span', null, h('b', null, filled + ' of ' + slots.length), ' planned'), h('span', null, h('b', null, count('in_review')), ' in review'), h('span', null, h('b', null, count('changes_requested')), ' changes requested'), h('span', null, h('b', null, count('approved') + count('published')), ' approved')),
+      h('div', { class: 'slots' }, slots.map(function (name, i) {
+        const ps = inSlot(i);
+        return h('section', { class: 'slot' }, h('header', null, h('span', { class: 'n' }, i + 1), h('h3', null, name)),
+          h('div', { class: 'body' }, ps.map(card), ps.length ? null : h('button', { class: 'add', onclick: function () { newPost(i); } }, h('div', null, h('span', null, '+'), h('div', null, 'Add post')))));
+      })),
+      h('div', { class: 'extras' }, extras.length ? h('div', { class: 'slots', style: { marginBottom: '12px' } }, extras.map(function (p) { return h('section', { class: 'slot' }, h('header', null, h('h3', null, 'Extra')), h('div', { class: 'body' }, card(p))); })) : null,
+        h('button', { class: 'add thin', onclick: function () { newPost(null); } }, '+ Add an extra post this week'))));
+}
+
+/* ---------- admin: client settings ---------- */
+function clientDialog(c) {
+  const isNew = !c; c = c ? clone(c) : { name: '', handle: '', slots: ['Product', 'Repost', 'Reel', 'Open'] };
+  const name = h('input', { type: 'text', value: c.name, placeholder: 'Client name' }), handle = h('input', { type: 'text', value: c.handle, placeholder: 'instagram_username' });
+  const slots = h('textarea', { rows: 5 }); slots.value = c.slots.join('\n');
+  const body = [h('div', { class: 'field' }, h('span', { class: 'label' }, 'Client name'), name),
+    h('div', { class: 'field' }, h('span', { class: 'label' }, 'Instagram username'), handle, h('p', { class: 'help' }, 'Shown in the previews.')),
+    h('div', { class: 'field' }, h('span', { class: 'label' }, 'Posts per week'), slots, h('p', { class: 'help' }, 'One line per post. Each line becomes a column in the week.'))];
+  if (!isNew) body.push(h('div', { class: 'field' }, h('span', { class: 'label' }, 'Client link'), h('div', { class: 'linkrow' }, h('input', { type: 'text', value: clientLink(c), readonly: true, onfocus: function (e) { e.target.select(); } }), h('button', { class: 'btn', onclick: function () { copy(clientLink(c), 'Client link'); } }, 'Copy')), h('p', { class: 'help' }, 'Anyone with this link can view, approve and comment. Drafts are never shown.')));
+  const save = function (close) {
+    c.name = name.value.trim(); c.handle = handle.value.trim().replace(/^@/, ''); c.slots = slots.value.split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
+    if (!c.name) { toast('Add a client name'); return false; }
+    if (!c.slots.length) { toast('Add at least one post per week'); return false; }
+    api.saveClient(c).then(function (saved) { return api.listClients().then(function (list) { S.clients = list; S.client = list.find(function (x) { return x.id === saved.id; }) || list[0] || null; if (S.client) localStorage.setItem('smp-client', S.client.id); close(); return loadWeek(); }); }).catch(fail);
+    return false;
+  };
+  const buttons = [{ label: 'Cancel' }, { label: isNew ? 'Create client' : 'Save', cls: 'primary', keep: true, run: save }];
+  if (!isNew) buttons.unshift({ label: 'Archive client', cls: 'ghost l', keep: true, run: function (close) { confirmBox('Archive ' + c.name + '?', 'The client disappears from the list and the client link stops working. Nothing is deleted.', 'Archive', function () { c.archived = true; save(close); }); return false; } });
+  dialog(isNew ? 'New client' : 'Client settings', body, buttons);
+}
+
+/* ---------- admin: editor ---------- */
+function editor(post) {
+  const client = S.client; post.data = post.data || {}; post.media = post.media || [];
+  let timer = null, saving = Promise.resolve();
+  const saved = h('span', { class: 'saved' }, 'All changes saved');
+  const flush = function () { clearTimeout(timer); timer = null; saved.textContent = 'Saving…'; saving = saving.then(function () { return api.savePost(post); }).then(function (r) { post.updated_at = r.updated_at; if (!timer) saved.textContent = 'All changes saved'; }).catch(function (e) { saved.textContent = 'Not saved'; fail(e); }); return saving; };
+  const touch = function () { saved.textContent = 'Unsaved changes'; clearTimeout(timer); timer = setTimeout(flush, 700); pane.redraw(); drawChecks(); };
+  const back = function () { (timer ? flush() : saving).then(loadWeek); };
+  const pane = previewPane(post, client);
+  const checkList = h('ul', { class: 'checks' });
+  const drawChecks = function () { checkList.textContent = ''; checks(post).forEach(function (c) { checkList.appendChild(h('li', { class: c.level }, h('span', { class: 'i' }, { ok: '✓', warn: '!', fail: '!', info: 'i' }[c.level]), h('span', null, c.text))); }); };
+  const rebuild = function () { flush(); editor(post); };
+
+  const field = function (label, key, o) {
+    o = o || {};
+    const count = o.limit ? h('span', { class: 'count' }) : null;
+    const upd = function () { if (!count) return; const n = (post.data[key] || '').length; count.textContent = n + ' / ' + o.limit; count.className = 'count' + (n > o.limit ? ' over' : ''); };
+    const input = o.rows ? h('textarea', { rows: o.rows, placeholder: o.placeholder || '' }) : h('input', { type: o.type || 'text', placeholder: o.placeholder || '' });
+    input.value = post.data[key] || '';
+    input.addEventListener('input', function () { post.data[key] = input.value; upd(); touch(); });
+    upd();
+    return h('label', { class: 'field' }, h('span', { class: 'top' }, h('span', { class: 'label' }, label), o.copy === false ? null : h('button', { class: 'copy', type: 'button', onclick: function (e) { e.preventDefault(); copy(post.data[key], label); } }, 'Copy'), count), input, o.help ? h('p', { class: 'help' }, o.help) : null);
+  };
+  const seg = function (label, key, opts) { return h('div', { class: 'field' }, h('span', { class: 'label' }, label), h('div', { class: 'seg', role: 'group', 'aria-label': label }, opts.map(function (x) { return h('button', { 'aria-pressed': String(post[key] === x[0]), onclick: function () { if (post[key] !== x[0]) { post[key] = x[0]; rebuild(); } } }, x[1]); }))); };
+
+  /* step 1 */
+  const date = h('input', { type: 'date', value: post.publish_date || '' });
+  date.addEventListener('change', function () { post.publish_date = date.value || null; if (date.value && monday(parse(date.value)) !== post.week) { post.week = monday(parse(date.value)); S.week = post.week; toast('Moved to week ' + isoWeek(post.week)); } touch(); });
+  const time = h('input', { type: 'time', value: post.publish_time || '' }); time.addEventListener('change', function () { post.publish_time = time.value; touch(); });
+  const slotSel = h('select', { onchange: function (e) { post.slot = e.target.value === '' ? null : +e.target.value; touch(); } }, client.slots.map(function (s, i) { return h('option', { value: i }, (i + 1) + '. ' + s); }), h('option', { value: '' }, 'Extra'));
+  slotSel.value = post.slot == null || post.slot >= client.slots.length ? '' : String(post.slot);
+  const step1 = [seg('Type', 'kind', [['organic', 'Organic post'], ['ad', 'Ad']]), seg('Placement', 'placement', [['feed', 'Feed'], ['stories', 'Stories'], ['reels', 'Reels']]),
+    h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { class: 'label' }, 'Publish date'), date), h('label', { class: 'field' }, h('span', { class: 'label' }, 'Time'), time)),
+    h('label', { class: 'field' }, h('span', { class: 'label' }, 'Position in the week'), slotSel)];
+
+  /* step 2 */
+  const P = SPEC.placements[post.placement], isVideo = post.placement === 'reels';
+  const thumbs = h('div', { class: 'thumbs' });
+  const drawThumbs = function () {
+    thumbs.textContent = '';
+    post.media.forEach(function (m, i) {
+      thumbs.appendChild(h('div', { class: 'th' }, h('img', { src: m.url, alt: m.name || '' }),
+        i > 0 ? h('button', { class: 'mv', title: 'Move left', 'aria-label': 'Move image left', onclick: function () { post.media.splice(i - 1, 0, post.media.splice(i, 1)[0]); drawThumbs(); touch(); } }, '‹') : null,
+        h('button', { class: 'x', title: 'Remove', 'aria-label': 'Remove image', onclick: function () { const gone = post.media.splice(i, 1)[0]; api.removeFiles([gone.path]); drawThumbs(); touch(); } }, '×'),
+        h('small', null, m.w + '×' + m.h)));
+    });
+  };
+  const file = h('input', { type: 'file', accept: 'image/jpeg,image/png', multiple: post.placement === 'feed', hidden: true });
+  const drop = h('div', { class: 'drop', tabindex: '0', role: 'button' }, h('b', null, isVideo ? 'Upload cover image' : 'Upload image'), 'Drop a file here or click to browse. ' + P.rec + ', JPG or PNG.');
+  const take = function (files) {
+    files = Array.prototype.filter.call(files, function (f) { return /^image\//.test(f.type); }); if (!files.length) return;
+    drop.firstChild.textContent = 'Uploading…';
+    files.reduce(function (chain, f) { return chain.then(function () { return prepare(f); }).then(function (r) { return api.upload(r.blob, client.id).then(function (u) { if (post.placement !== 'feed') { api.removeFiles(post.media.map(function (m) { return m.path; })); post.media = []; } post.media.push(Object.assign(r.meta, u)); }); }); }, Promise.resolve())
+      .catch(fail).then(function () { drop.firstChild.textContent = isVideo ? 'Upload cover image' : 'Upload image'; drawThumbs(); touch(); });
+  };
+  file.addEventListener('change', function () { take(file.files); file.value = ''; });
+  drop.addEventListener('click', function () { file.click(); });
+  drop.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); file.click(); } });
+  drop.addEventListener('dragover', function (e) { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', function () { drop.classList.remove('over'); });
+  drop.addEventListener('drop', function (e) { e.preventDefault(); drop.classList.remove('over'); take(e.dataTransfer.files); });
+  const step2 = [isVideo || post.placement === 'stories' ? field(isVideo ? 'Video link' : 'Video link (optional)', 'video', { type: 'url', placeholder: 'https://', copy: false, help: 'Link to the reel or the video file. Videos are not uploaded here.' }) : null, drop, file, thumbs, h('div', { class: 'field' }, h('span', { class: 'label' }, 'Checks'), checkList)];
+
+  /* step 3 */
+  let step3;
+  if (post.kind === 'ad') {
+    const L = limits(post);
+    const cta = h('select', { onchange: function (e) { post.data.cta = e.target.value; touch(); } }, h('option', { value: '' }, 'Choose…'), SPEC.cta.map(function (c) { return h('option', { value: c }, c); })); cta.value = post.data.cta || '';
+    step3 = [field('Primary text', 'primary', { rows: 4, limit: L.primary }), field('Headline', 'headline', { limit: L.headline }), field('Description', 'description', { limit: L.description }),
+      h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { class: 'label' }, 'Call to action'), cta), field('Website URL', 'url', { type: 'url', placeholder: 'https://' }))];
+  } else {
+    step3 = [field('Caption', 'caption', { rows: 7, limit: SPEC.text.caption, help: 'The first ' + SPEC.text.fold + ' characters show before “more”. Hashtags used: ' + hashtags(post.data.caption) + '.' }),
+      post.placement === 'feed' ? field('Alt text', 'alt', { rows: 2, limit: SPEC.text.alt }) : null,
+      field('Photo credit', 'credit', { placeholder: '@photographer', help: 'For reposts. Not published automatically, add it to the caption too.' })];
+  }
+
+  /* step 4 */
+  const notes = h('textarea', { rows: 3, placeholder: 'Only you can see this.' }); notes.value = post.notes || ''; notes.addEventListener('input', function () { post.notes = notes.value; touch(); });
+  const thread = h('div', { class: 'thread' });
+  const drawThread = function () { thread.textContent = ''; const list = S.comments.filter(function (c) { return c.post_id === post.id; }); if (!list.length) thread.appendChild(h('p', { class: 'help' }, 'No comments yet.')); list.forEach(function (c) { thread.appendChild(h('div', { class: 'msg ' + c.role }, h('div', { class: 'who' }, h('b', null, c.author), ' · ' + fmtStamp(c.created_at)), h('p', null, c.body))); }); };
+  const reply = h('textarea', { rows: 2, placeholder: 'Reply to the client…' });
+  const send = h('button', { class: 'btn', onclick: function () { const t = reply.value.trim(); if (!t) return; api.addComment(post.id, (S.me && S.me.name) || 'Agency', t).then(function (c) { S.comments.push(c); reply.value = ''; drawThread(); }).catch(fail); } }, 'Send reply');
+
+  /* header */
+  const title = h('input', { class: 'titlein', type: 'text', value: post.title, placeholder: 'Name this post', 'aria-label': 'Post name' }); title.addEventListener('input', function () { post.title = title.value; touch(); });
+  const setStatus = function (s, msg) { post.status = s; if (s !== 'approved' && s !== 'published') { post.approved_by = null; post.approved_at = null; } flush().then(function () { toast(msg); editor(post); }); };
+  const act = { draft: ['Send for review', 'in_review', 'Sent for review'], changes_requested: ['Send for review again', 'in_review', 'Sent for review'], in_review: ['Back to draft', 'draft', 'Back in drafts'], approved: ['Mark as published', 'published', 'Marked as published'], published: ['Reopen as draft', 'draft', 'Back in drafts'] }[post.status];
+  const go = h('button', { class: 'btn ' + (post.status === 'in_review' || post.status === 'published' ? '' : 'primary'), onclick: function () {
+    const bad = issues(post);
+    if (act[1] === 'in_review' && bad) confirmBox('Send with ' + bad + (bad === 1 ? ' issue?' : ' issues?'), 'The checks found problems that are not fixed yet. The client will see the post as it is.', 'Send anyway', function () { setStatus(act[1], act[2]); });
+    else setStatus(act[1], act[2]);
+  } }, act[0]);
+  const del = h('button', { class: 'btn ghost', onclick: function () { confirmBox('Delete this post?', 'The post, its images and its comments are removed. This cannot be undone.', 'Delete', function () { clearTimeout(timer); timer = null; saving.then(function () { return api.deletePost(post); }).then(loadWeek).catch(fail); }); } }, 'Delete');
+  const step = function (n, name, hint, kids) { return h('section', { class: 'step' }, h('header', null, h('span', { class: 'n' }, n), h('h3', null, name), hint ? h('span', { class: 'hint' }, hint) : null), h('div', { class: 'in' }, kids)); };
+
+  show(h('div', { class: 'bar' }, h('button', { class: 'btn', onclick: back }, '‹ Week ' + isoWeek(post.week)), title, statusEl(post.status), post.approved_by ? h('span', { class: 'help' }, 'by ' + post.approved_by) : null, h('span', { class: 'grow' }), saved, del, go),
+    h('div', { class: 'editor' }, h('div', { class: 'stage' }, pane),
+      h('div', { class: 'side' }, step(1, 'Set up', null, step1), step(2, 'Media', P.rec, step2), step(3, 'Text', post.kind === 'ad' ? 'Ad copy' : 'Organic post', step3),
+        step(4, 'Review', null, [h('div', { class: 'field' }, h('span', { class: 'label' }, 'Comments'), thread), h('div', { class: 'compose' }, reply, h('div', { class: 'acts' }, send)), h('label', { class: 'field' }, h('span', { class: 'label' }, 'Internal notes'), notes)]))));
+  drawThumbs(); drawChecks(); drawThread();
+}
+
+/* ---------- admin: boot ---------- */
+function loginView(msg) {
+  const email = h('input', { type: 'email', placeholder: 'you@agency.com', autocomplete: 'email', 'aria-label': 'Email' });
+  const note = h('p', { class: 'help' }, msg || 'We email you a link. No password needed.');
+  const form = h('form', { class: 'login', onsubmit: function (e) { e.preventDefault(); const v = email.value.trim().toLowerCase(); if (!v) return; note.textContent = 'Sending…'; api.login(v).then(function () { note.textContent = 'Check your inbox for the login link.'; }).catch(function (er) { note.textContent = er.message; }); } },
+    h('h1', null, 'SoMe Planner'), email, h('button', { class: 'btn primary', type: 'submit' }, 'Email me a login link'), note);
+  show(form);
+}
+function bootAdmin() {
+  api.me().then(function (me) {
+    if (!me) return loginView();
+    if (me.denied) return loginView(me.email + ' does not have access. Log in with another address.');
+    S.me = me;
+    return api.listClients().then(function (list) { S.clients = list; S.client = list.find(function (c) { return c.id === localStorage.getItem('smp-client'); }) || list[0] || null; return loadWeek(); });
+  }).catch(function (e) { fail(e); loginView(); });
+  if (api.sb) api.sb.auth.onAuthStateChange(function (ev) { if (ev === 'SIGNED_IN' && !S.me) setTimeout(bootAdmin, 0); });
+}
+
+/* ---------- client view ---------- */
+function clientView() {
+  let data = null, week = null, name = localStorage.getItem('smp-name') || '';
+  const askName = function (then) {
+    if (name) return then();
+    const input = h('input', { type: 'text', placeholder: 'Your name', maxlength: '80' });
+    dialog('Who is this?', [h('p', null, 'Your name is shown next to approvals and comments.'), input], [{ label: 'Cancel' }, { label: 'Continue', cls: 'primary', run: function () { const v = input.value.trim(); if (!v) { toast('Add your name'); return false; } name = v; localStorage.setItem('smp-name', v); then(); } }]);
+  };
+  const reload = function () { return api.clientGet(TOKEN).then(function (r) { data = r; draw(); }).catch(fail); };
+  const postEl = function (p) {
+    const c = data.client, d = p.data || {}, ad = p.kind === 'ad';
+    const block = function (label, v) { return v ? h('div', null, h('span', { class: 'label' }, label), h('div', { class: 'v' }, v)) : null; };
+    const copyEls = ad ? [block('Primary text', d.primary), block('Headline', d.headline), block('Description', d.description), block('Call to action', d.cta), block('Website URL', d.url)] : [block('Caption', d.caption), block('Alt text', d.alt), block('Photo credit', d.credit)];
+    const list = data.comments.filter(function (m) { return m.post_id === p.id; });
+    const box = h('textarea', { rows: 2, placeholder: 'Write a comment…', maxlength: '2000', 'aria-label': 'Comment' });
+    const sendC = function (req) { const t = box.value.trim(); if (!t) { toast(req ? 'Describe what should change' : 'Write a comment first'); box.focus(); return; } askName(function () { api.clientComment(TOKEN, p.id, name, t, req).then(function () { toast(req ? 'Changes requested' : 'Comment sent'); return reload(); }).catch(fail); }); };
+    const approve = function () { askName(function () { api.clientApprove(TOKEN, p.id, name).then(function () { toast('Approved'); return reload(); }).catch(fail); }); };
+    const open = p.status === 'in_review' || p.status === 'changes_requested';
+    return h('article', { class: 'cl-post', id: 'p-' + p.id },
+      h('div', { class: 'cl-l' }, previewPane(p, c)),
+      h('div', { class: 'cl-r' },
+        h('div', { class: 'cl-top' }, h('h2', null, p.title || (p.slot != null && c.slots[p.slot]) || 'Post'), statusEl(p.status)),
+        h('div', { class: 'cl-facts' }, h('span', null, (ad ? 'Ad · ' : 'Organic post · ') + SPEC.placements[p.placement].label), h('span', null, p.publish_date ? 'Publishes ' + fmtDay(p.publish_date) + (p.publish_time ? ' at ' + p.publish_time : '') : 'Publish date not set')),
+        h('div', { class: 'copyblock' }, copyEls),
+        p.status === 'approved' || p.status === 'published' ? h('p', { class: 'approvedline' }, '✓ Approved' + (p.approved_by ? ' by ' + p.approved_by : '') + (p.approved_at ? ', ' + fmtStamp(p.approved_at) : '')) : null,
+        list.length ? h('div', { class: 'thread' }, list.map(function (m) { return h('div', { class: 'msg ' + m.role }, h('div', { class: 'who' }, h('b', null, m.author), ' · ' + fmtStamp(m.created_at)), h('p', null, m.body)); })) : null,
+        p.status === 'published' ? null : h('div', { class: 'compose' }, box, h('div', { class: 'decide' },
+          open ? h('button', { class: 'btn primary', onclick: approve }, '✓ Approve') : null,
+          h('button', { class: 'btn', onclick: function () { sendC(true); } }, 'Request changes'),
+          h('button', { class: 'btn ghost', onclick: function () { sendC(false); } }, 'Send comment')))));
+  };
+  const draw = function () {
+    if (!data) return show(h('div', { class: 'empty' }, h('h2', null, 'This link is not active'), h('p', null, 'Ask your contact for a new link.')));
+    document.title = data.client.name + ' · SoMe Planner';
+    const waiting = data.posts.filter(function (p) { return p.status === 'in_review'; });
+    if (!week) week = (waiting[0] && waiting[0].week) || monday(new Date());
+    const weeks = Array.from(new Set(waiting.map(function (p) { return p.week; }))).filter(function (w) { return w !== week; });
+    const here = data.posts.filter(function (p) { return p.week === week; });
+    const y = window.scrollY;
+    show(h('div', { class: 'bar' }, h('span', { class: 'brand' }, data.client.name), weekNav(week, function (w) { week = w; draw(); window.scrollTo(0, 0); }), h('span', { class: 'grow' }), DEMO ? h('span', { class: 'demo-flag' }, 'Demo data') : null, name ? h('button', { class: 'btn ghost', title: 'Change name', onclick: function () { name = ''; askName(draw); } }, name) : null),
+      h('div', { class: 'cl-head' }, h('h1', null, 'Content for approval'), h('p', { class: 'help' }, waiting.length ? waiting.length + (waiting.length === 1 ? ' post is' : ' posts are') + ' waiting for your approval.' : 'Nothing is waiting for your approval right now.'),
+        weeks.length ? h('div', { class: 'cl-wait' }, h('span', { class: 'help' }, 'Also waiting in:'), weeks.map(function (w) { return h('button', { class: 'btn small', onclick: function () { week = w; draw(); window.scrollTo(0, 0); } }, 'Week ' + isoWeek(w)); })) : null),
+      h('div', { class: 'cl-list' }, here.length ? here.map(postEl) : h('div', { class: 'empty', style: { margin: '8vh auto' } }, h('h2', null, 'No posts this week yet'), h('p', null, 'Posts appear here when they are ready for review.'))));
+    window.scrollTo(0, y);
+  };
+  reload();
+}
+
+if (TOKEN) clientView(); else bootAdmin();
+})();
