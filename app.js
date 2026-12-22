@@ -113,7 +113,7 @@ function demoStore() {
     const c = { id: uid(), name: 'Demo Camera Co', handle: 'democamera', token: 'demo' + uid().replace(/-/g, '') + uid().replace(/-/g, ''), slots: ['', '', '', ''], archived: false };
     const w = monday(new Date());
     const post = function (slot, o) { return Object.assign({ id: uid(), client_id: c.id, week: w, slot: slot, publish_date: addDays(w, slot * 2), publish_time: '09:00', platform: 'meta', kind: 'organic', placement: 'feed', title: '', data: {}, media: [], notes: '', status: 'draft', approved_by: null, approved_at: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }, o); };
-    const p1 = post(0, { title: 'New lens launch', status: 'in_review', media: [demoImage(1080, 1350, 1), demoImage(1080, 1350, 2)], data: { caption: 'Sharp where it matters. The new 35mm is built for the street, the studio and everything in between.\n\n#photography #35mm #streetphotography', alt: 'A camera with a 35mm lens on a concrete surface.' } });
+    const p1 = post(0, { title: 'New lens launch', status: 'in_review', media: [demoImage(1080, 1350, 1), demoImage(1080, 1350, 2)], data: { placements: ['feed', 'stories'], caption: 'Sharp where it matters. The new 35mm is built for the street, the studio and everything in between.\n\n#photography #35mm #streetphotography', alt: 'A camera with a 35mm lens on a concrete surface.' } });
     const p2 = post(1, { title: 'Repost: harbour at dawn', status: 'approved', approved_by: 'Anna', approved_at: new Date().toISOString(), media: [demoImage(1080, 1080, 3)], data: { caption: 'Harbour light at dawn, captured by @photographer.\n\n#repost #landscape', credit: '@photographer' } });
     const p3 = post(2, { title: 'Summer campaign ad', kind: 'ad', placement: 'reels', media: [demoImage(1080, 1920, 4)], data: { primary: 'See what the new sensor can do.', headline: 'Meet the new flagship', description: 'In stores now', cta: 'Learn more', url: 'https://example.com/flagship', video: 'https://example.com/reel' } });
     db = { clients: [c], posts: [p1, p2, p3], comments: [{ id: uid(), post_id: p1.id, created_at: new Date().toISOString(), author: 'Anna', role: 'client', body: 'Can we mention the launch date in the first line?' }] };
@@ -131,7 +131,7 @@ function demoStore() {
     savePost: function (p) { p = clone(p); p.updated_at = new Date().toISOString(); if (!p.id) { p.id = uid(); p.created_at = p.updated_at; db.posts.push(p); } else { const i = db.posts.findIndex(function (x) { return x.id === p.id; }); if (i < 0) db.posts.push(p); else db.posts[i] = p; } save(); return ok(p); },
     deletePost: function (p) { db.posts = db.posts.filter(function (x) { return x.id !== p.id; }); db.comments = db.comments.filter(function (m) { return m.post_id !== p.id; }); save(); return ok(); },
     addComment: function (pid, author, body) { const m = { id: uid(), post_id: pid, created_at: new Date().toISOString(), author: author, role: 'agency', body: body }; db.comments.push(m); save(); return ok(m); },
-    upload: function (blob) { return new Promise(function (res) { const r = new FileReader(); r.onload = function () { res({ url: r.result, path: '' }); }; r.readAsDataURL(blob); }); },
+    upload: function (r) { return new Promise(function (res) { const fr = new FileReader(); fr.onload = function () { res({ url: fr.result, path: '' }); }; fr.readAsDataURL(r.small); }); },
     removeFiles: function () { return ok(); },
     logout: function () { localStorage.removeItem('smp-demo'); location.reload(); },
     clientGet: function (t) { const c = byToken(t); if (!c) return ok(null); const ps = db.posts.filter(function (p) { return p.client_id === c.id && p.status !== 'draft'; }).map(function (p) { p = clone(p); delete p.notes; return p; }); const ids = ps.map(function (p) { return p.id; }); return ok({ client: { name: c.name, handle: c.handle, slots: c.slots }, posts: ps, comments: db.comments.filter(function (m) { return ids.indexOf(m.post_id) >= 0; }) }); },
@@ -165,9 +165,9 @@ function liveStore() {
     },
     listStats: function (cid, from, to) { return sb.from('smp_posts').select('week,slot,status').eq('client_id', cid).gte('week', from).lte('week', to).then(un); },
     savePost: function (p) { const row = { updated_at: new Date().toISOString() }; COLS.forEach(function (k) { if (p[k] !== undefined) row[k] = p[k]; }); if (!row.id) delete row.id; return sb.from('smp_posts').upsert(row).select().single().then(un); },
-    deletePost: function (p) { const self = this; return sb.from('smp_posts').delete().eq('id', p.id).then(un).then(function () { return self.removeFiles((p.media || []).map(function (m) { return m.path; })); }); },
+    deletePost: function (p) { const self = this; return sb.from('smp_posts').delete().eq('id', p.id).then(un).then(function () { return self.removeFiles(filesOf(p.media)); }); },
     addComment: function (pid, author, body) { return sb.from('smp_comments').insert({ post_id: pid, author: author, role: 'agency', body: body }).select().single().then(un); },
-    upload: function (blob, cid) { const path = cid + '/' + uid() + '.jpg'; return sb.storage.from(CFG.bucket).upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000' }).then(un).then(function () { return { path: path, url: sb.storage.from(CFG.bucket).getPublicUrl(path).data.publicUrl }; }); },
+    upload: function (r, cid) { const path = cid + '/' + uid() + '.jpg'; return sb.storage.from(CFG.bucket).upload(path, r.small, { contentType: 'image/jpeg', cacheControl: '31536000' }).then(un).then(function () { return { path: path, url: sb.storage.from(CFG.bucket).getPublicUrl(path).data.publicUrl }; }); },
     removeFiles: function (paths) { paths = (paths || []).filter(Boolean); return paths.length ? sb.storage.from(CFG.bucket).remove(paths).then(function () {}) : Promise.resolve(); },
     clientGet: function (t) { return sb.rpc('smp_client_get', { p_token: t }).then(un); },
     clientApprove: function (t, pid, name) { return sb.rpc('smp_client_approve', { p_token: t, p_post: pid, p_name: name }).then(un); },
@@ -189,67 +189,88 @@ function readImage(file) {
     im.onload = function () { res(im); }; im.onerror = function () { rej(new Error(file.name + ' is not an image the browser can read')); }; im.src = url;
   });
 }
-function prepare(file) { // measures the original, uploads a preview copy
+function prepare(file) { // measures the original and makes a light preview. Only the preview is uploaded, the original stays on your own disk.
   return Promise.all([readImage(file), profileOf(file)]).then(function (r) {
-    const im = r[0], w = im.naturalWidth, hh = im.naturalHeight, k = Math.min(1, 2000 / Math.max(w, hh));
+    const im = r[0], w = im.naturalWidth, hh = im.naturalHeight, k = Math.min(1, 1600 / Math.max(w, hh));
     const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(hh * k);
     c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(im.src);
-    return new Promise(function (res) { c.toBlob(function (b) { res({ blob: b, meta: { w: w, h: hh, bytes: file.size, type: file.type, name: file.name, profile: r[1] } }); }, 'image/jpeg', 0.88); });
+    return new Promise(function (res) { c.toBlob(function (b) { res({ small: b, meta: { w: w, h: hh, bytes: file.size, type: file.type, name: file.name, profile: r[1] } }); }, 'image/jpeg', 0.86); });
   });
 }
+function filesOf(media) { return (media || []).map(function (m) { return m.path; }).filter(Boolean); }
+
+/* ---------- placements and formats ---------- */
+const ORDER = ['feed', 'stories', 'reels'];
+function placements(post) { const a = (post.data && post.data.placements) || [post.placement || 'feed']; const out = ORDER.filter(function (x) { return a.indexOf(x) >= 0; }); return out.length ? out : ['feed']; }
+function placementNames(post) { return placements(post).map(function (x) { return SPEC.placements[x].label; }).join(', '); }
+function fit(m, post) { // which placement group an image belongs to, judged by its aspect ratio
+  const r = m.w / m.h, near = function (v) { return Math.abs(r - v) / v <= SPEC.tolerance; };
+  if (near(0.5625)) return 'vertical';
+  return SPEC.placements.feed.ratios[post.kind].some(function (x) { return near(x[1]); }) ? 'feed' : '';
+}
+function mediaFor(post, pl) { const g = pl === 'feed' ? 'feed' : 'vertical'; return (post.media || []).filter(function (m) { return fit(m, post) === g; }); }
 
 /* ---------- checks ---------- */
-function ratioName(r) { const known = [['1:1', 1], ['4:5', 0.8], ['3:4', 0.75], ['2:3', 2 / 3], ['9:16', 0.5625], ['16:9', 16 / 9], ['3:2', 1.5], ['4:3', 4 / 3], ['5:4', 1.25], ['1.91:1', 1.91]]; for (const k of known) if (Math.abs(r - k[1]) / k[1] <= SPEC.tolerance) return k[0]; return r.toFixed(2) + ':1'; }
+function ratioName(r) { const known = [['1:1', 1], ['4:5', 0.8], ['3:4', 0.75], ['2:3', 2 / 3], ['9:16', 0.5625], ['16:9', 16 / 9], ['3:2', 1.5], ['4:3', 4 / 3], ['5:4', 1.25], ['6:5', 1.2], ['1.91:1', 1.91]]; for (const k of known) if (Math.abs(r - k[1]) / k[1] <= SPEC.tolerance) return k[0]; return r.toFixed(2) + ':1'; }
 function hashtags(t) { return ((t || '').match(/#[\p{L}\p{N}_]+/gu) || []).length; }
-function limits(post) { return SPEC.text.ad[post.placement]; }
+function limits(post) { return SPEC.text.ad[placements(post)[0]]; }
 function checks(post) {
-  const out = [], P = SPEC.placements[post.placement], d = post.data || {}, media = post.media || [], ad = post.kind === 'ad';
-  const push = function (level, text) { out.push({ level: level, text: text }); };
-  const ratios = P.ratios[post.kind], names = ratios.map(function (r) { return r[0]; }).join(', ');
-  const isVideo = post.placement === 'reels', what = isVideo ? 'Cover' : 'Image';
-  if (!media.length) push('fail', isVideo ? 'Add a cover image (' + P.rec + ').' : 'Add an image (' + P.rec + ').');
-  media.forEach(function (m, i) {
-    const n = media.length > 1 ? what + ' ' + (i + 1) : what, r = m.w / m.h;
-    const hit = ratios.find(function (x) { return Math.abs(r - x[1]) / x[1] <= SPEC.tolerance; });
-    if (hit) push('ok', n + ': ' + m.w + ' × ' + m.h + ' px, ' + hit[0] + '.');
-    else push('fail', n + ': ' + m.w + ' × ' + m.h + ' px is ' + ratioName(r) + '. ' + P.label + ' needs ' + names + '.');
-    if (m.w < SPEC.minWidth) push('fail', n + ' is ' + m.w + ' px wide. Minimum is ' + SPEC.minWidth + ' px.');
-    else if (m.w < SPEC.recWidth) push('warn', n + ' is ' + m.w + ' px wide. Recommended is at least ' + SPEC.recWidth + ' px.');
-    if (m.bytes > SPEC.maxBytes[post.kind]) push('fail', n + ' is ' + mb(m.bytes) + '. Maximum is ' + mb(SPEC.maxBytes[post.kind]) + '.');
-    if (m.type && !/jpeg|png/.test(m.type)) push('warn', n + ' is ' + m.type.replace('image/', '').toUpperCase() + '. Use JPG or PNG.');
-    if (m.profile && m.profile !== 'sRGB') push('warn', n + ' uses ' + m.profile + '. Export in sRGB so colours stay the same.');
+  const out = [], d = post.data || {}, media = post.media || [], ad = post.kind === 'ad', pls = placements(post);
+  const push = function (group, level, text) { if (!out.some(function (o) { return o.text === text; })) out.push({ group: group, level: level, text: text }); };
+  const feedNames = SPEC.placements.feed.ratios[post.kind].map(function (r) { return r[0]; }).join(', ');
+  const fileRows = function (label, m) {
+    const n = m.name || 'Image';
+    push('format', 'ok', label + ': ' + n + ', ' + m.w + ' × ' + m.h + ' px, ' + ratioName(m.w / m.h) + '.');
+    if (m.w < SPEC.minWidth) push('format', 'fail', n + ' is ' + m.w + ' px wide. Minimum is ' + SPEC.minWidth + ' px.');
+    else if (m.w < SPEC.recWidth) push('format', 'warn', n + ' is ' + m.w + ' px wide. Recommended is at least ' + SPEC.recWidth + ' px.');
+    if (m.bytes > SPEC.maxBytes[post.kind]) push('format', 'fail', n + ' is ' + mb(m.bytes) + '. Maximum is ' + mb(SPEC.maxBytes[post.kind]) + '.');
+    if (m.type && !/jpeg|png/.test(m.type)) push('format', 'fail', n + ' is ' + m.type.replace('image/', '').toUpperCase() + '. Use JPG or PNG.');
+    if (m.profile && m.profile !== 'sRGB') push('format', 'warn', n + ' uses ' + m.profile + '. Export in sRGB so colours stay the same.');
+  };
+  pls.forEach(function (pl) {
+    const S = SPEC.placements[pl], ms = mediaFor(post, pl);
+    if (pl === 'feed') {
+      if (!ms.length) push('format', 'fail', 'Feed: image missing. Upload ' + S.rec + ' or 1080 × 1080 px (1:1).');
+      ms.forEach(function (m, i) { fileRows(ms.length > 1 ? 'Feed ' + (i + 1) : 'Feed', m); });
+      if (ms.length > SPEC.carousel[post.kind]) push('format', 'fail', 'Feed carousel has ' + ms.length + ' images. Maximum is ' + SPEC.carousel[post.kind] + '.');
+      if (ms.length > 1) { const r0 = ms[0].w / ms[0].h; if (ms.some(function (m) { return Math.abs(m.w / m.h - r0) / r0 > SPEC.tolerance; })) push('format', 'warn', 'Feed carousel images have different aspect ratios. All are cropped to the first image.'); }
+    } else {
+      const what = pl === 'reels' ? 'cover image' : 'image';
+      if (!ms.length) push('format', 'fail', S.label + ': ' + what + ' missing. Upload ' + S.rec + '.'); else fileRows(pl === 'reels' ? 'Reels cover' : 'Stories', ms[0]);
+      if (pl === 'reels') push('format', d.video ? 'ok' : 'fail', d.video ? 'Reels: video added (' + d.video.replace(/^https?:\/\/(www\.)?/, '').slice(0, 40) + ').' : 'Reels: video link or file name missing.');
+    }
   });
-  if (media.length > 1) {
-    if (post.placement !== 'feed') push('warn', P.label + ' uses one image. Only the first is shown.');
-    else {
-      if (media.length > SPEC.carousel[post.kind]) push('fail', 'Carousel has ' + media.length + ' images. Maximum is ' + SPEC.carousel[post.kind] + '.');
-      const r0 = media[0].w / media[0].h;
-      if (media.some(function (m) { return Math.abs(m.w / m.h - r0) / r0 > SPEC.tolerance; })) push('warn', 'Carousel images have different aspect ratios. All are cropped to the first image.');
-    }
-  }
-  if (post.placement !== 'feed' && media.length) push('info', 'Turn on Safe zones in the preview. Keep text and logos out of the marked areas.');
-  if (post.placement === 'feed' && media.length) push('info', 'Turn on Profile grid to see the 3:4 crop used on the profile.');
-  if (isVideo && !d.video) push('warn', 'Add a link to the video.');
+  const tall = pls.indexOf('stories') >= 0 || pls.indexOf('reels') >= 0;
+  if (tall && mediaFor(post, 'stories').length > 1) push('format', 'warn', 'More than one 9:16 image. Only the first is used.');
+  media.forEach(function (m) {
+    const f = fit(m, post), n = m.name || 'Image', size = m.w + ' × ' + m.h + ' px';
+    if (!f) push('format', 'fail', n + ': ' + size + ' is ' + ratioName(m.w / m.h) + ' and fits no placement. Use ' + feedNames + ' or 9:16.');
+    else if (f === 'feed' && pls.indexOf('feed') < 0) push('format', 'warn', n + ': ' + size + ' is a Feed format, but Feed is not selected.');
+    else if (f === 'vertical' && !tall) push('format', 'warn', n + ': ' + size + ' is 9:16, but Stories and Reels are not selected.');
+  });
+  if (d.video && pls.indexOf('reels') < 0) push('format', 'info', 'Video added. The uploaded image is used as cover.');
   if (ad) {
-    const L = limits(post);
-    if (!d.primary) push('fail', 'Primary text is missing.'); else if (d.primary.length > L.primary) push('warn', 'Primary text is ' + d.primary.length + ' characters. It may be cut off after ' + L.primary + '.');
-    if (!d.headline) push('warn', 'Headline is missing.'); else if (d.headline.length > L.headline) push('warn', 'Headline is ' + d.headline.length + ' characters. It may be cut off after ' + L.headline + '.');
-    if (d.description && d.description.length > L.description) push('warn', 'Description is ' + d.description.length + ' characters. It may be cut off after ' + L.description + '.');
-    if (!d.url) push('fail', 'Website URL is missing.'); else if (!/^https:\/\/\S+\.\S+/.test(d.url)) push('warn', 'Website URL should start with https://');
-    if (!d.cta) push('warn', 'Choose a call to action.');
+    const L = limits(post), n = (d.primary || '').length;
+    if (!d.primary) push('text', 'fail', 'Primary text is missing.'); else if (n > L.primary) push('text', 'warn', 'Primary text is ' + n + ' characters. It may be cut off after ' + L.primary + '.');
+    pls.slice(1).forEach(function (pl) { const x = SPEC.text.ad[pl].primary; if (x < L.primary && n > x) push('text', 'warn', 'Primary text is ' + n + ' characters. ' + SPEC.placements[pl].label + ' may cut it off after ' + x + '.'); });
+    if (!d.headline) push('text', 'warn', 'Headline is missing.'); else if (d.headline.length > L.headline) push('text', 'warn', 'Headline is ' + d.headline.length + ' characters. It may be cut off after ' + L.headline + '.');
+    if (d.description && d.description.length > L.description) push('text', 'warn', 'Description is ' + d.description.length + ' characters. It may be cut off after ' + L.description + '.');
+    if (!d.url) push('text', 'fail', 'Website URL is missing.'); else if (!/^https:\/\/\S+\.\S+/.test(d.url)) push('text', 'warn', 'Website URL should start with https://');
+    if (!d.cta) push('text', 'warn', 'Choose a call to action.');
   } else {
-    const T = SPEC.text;
-    if (!d.caption) push(post.placement === 'stories' ? 'info' : 'warn', post.placement === 'stories' ? 'Stories have no caption. Add one only as a note to the client.' : 'Caption is missing.');
+    const T = SPEC.text, onlyStories = pls.length === 1 && pls[0] === 'stories';
+    if (!d.caption) push('text', onlyStories ? 'info' : 'warn', onlyStories ? 'Stories have no caption. Add one only as a note to the client.' : 'Caption is missing.');
     else {
-      if (d.caption.length > T.caption) push('fail', 'Caption is ' + d.caption.length + ' characters. Maximum is ' + T.caption + '.');
+      if (d.caption.length > T.caption) push('text', 'fail', 'Caption is ' + d.caption.length + ' characters. Maximum is ' + T.caption + '.');
       const n = hashtags(d.caption);
-      if (n > T.hashtagsMax) push('fail', n + ' hashtags. Maximum is ' + T.hashtagsMax + '.'); else if (n > T.hashtags) push('warn', n + ' hashtags. Instagram recommends up to ' + T.hashtags + '.');
+      if (n > T.hashtagsMax) push('text', 'fail', n + ' hashtags. Maximum is ' + T.hashtagsMax + '.'); else if (n > T.hashtags) push('text', 'warn', n + ' hashtags. Instagram recommends up to ' + T.hashtags + '.');
     }
-    if (post.placement === 'feed' && media.length && !d.alt) push('info', 'Alt text is empty. It helps people who use screen readers.');
+    if (pls.indexOf('feed') >= 0 && mediaFor(post, 'feed').length && !d.alt) push('text', 'info', 'Alt text is empty. It helps people who use screen readers.');
   }
   return out;
 }
 function issues(post) { return checks(post).filter(function (c) { return c.level === 'fail'; }).length; }
+function checkList(rows) { return rows.map(function (c) { return h('li', { class: c.level }, h('span', { class: 'i' }, { ok: '✓', warn: '!', fail: '✕', info: 'i' }[c.level]), h('span', null, c.text)); }); }
 
 /* ---------- preview ---------- */
 function folded(lead, text, limit, moreLabel, cls) {
@@ -263,14 +284,14 @@ function folded(lead, text, limit, moreLabel, cls) {
   };
   draw(false); return box;
 }
-function preview(post, client, o) {
-  const d = post.data || {}, media = post.media || [], ad = post.kind === 'ad', P = post.placement;
+function preview(post, client, o) { // o.view: ig, fb, stories or reels
+  const d = post.data || {}, ad = post.kind === 'ad', P = o.view === 'stories' || o.view === 'reels' ? o.view : 'feed', media = mediaFor(post, P);
   const handle = client.handle || client.name.toLowerCase().replace(/[^a-z0-9]+/g, '');
   const idx = Math.max(0, Math.min(o.index || 0, media.length - 1)), m = P === 'feed' ? media[idx] : media[0];
   const text = ad ? d.primary : d.caption, cta = d.cta && d.cta !== 'No button' ? d.cta : '';
   const tall = P !== 'feed', ratio = tall ? 9 / 16 : (media[0] ? Math.max(0.75, Math.min(1.91, media[0].w / media[0].h)) : 0.8);
   const box = h('div', { class: 'pv-media', style: { aspectRatio: String(ratio) } });
-  if (m) box.appendChild(h('img', { src: m.url, alt: d.alt || '' })); else box.appendChild(h('div', { class: 'ph' }, 'No media yet'));
+  if (m) box.appendChild(h('img', { src: m.url, alt: d.alt || '' })); else box.appendChild(h('div', { class: 'ph' }, 'No ' + (tall ? '9:16 ' : '') + 'image yet'));
   if (!tall && media.length > 1) {
     box.appendChild(h('span', { class: 'pv-count' }, (idx + 1) + '/' + media.length));
     if (idx > 0) box.appendChild(h('button', { class: 'pv-nav l', 'aria-label': 'Previous image', onclick: function () { o.onIndex(idx - 1); } }, '‹'));
@@ -296,7 +317,7 @@ function preview(post, client, o) {
   }
   if (tall) return h('div', { class: 'pv tall' }, box);
   const dots = media.length > 1 ? h('div', { class: 'pv-dots' }, media.map(function (x, i) { return h('i', { class: i === idx ? 'on' : '' }); })) : null;
-  if (o.platform === 'fb') {
+  if (o.view === 'fb') {
     let host = ''; try { host = new URL(d.url).hostname.replace(/^www\./, ''); } catch (e) {}
     return h('div', { class: 'pv' },
       h('div', { class: 'pv-head' }, av, h('div', null, h('b', null, client.name), h('small', null, ad ? 'Sponsored' : 'Just now')), h('span', { class: 'more' }, '•••')),
@@ -310,20 +331,86 @@ function preview(post, client, o) {
     h('div', { class: 'pv-acts' }, svg(IC.heart), svg(IC.comment), svg(IC.send), h('span', { class: 'sp' }, svg(IC.save))), dots,
     folded(handle, text, SPEC.text.fold, 'more'));
 }
-function previewPane(post, client, getOpts) { // preview with its own toggles, used in editor and client view
-  const st = { platform: 'ig', safe: post.placement !== 'feed', grid: false, index: 0 };
+function previewPane(post, client) { // preview with one tab per placement, used in editor and client view
+  const st = { view: '', safe: false, grid: false, index: 0 };
   const wrap = h('div', { style: { display: 'grid', gap: '12px', justifyItems: 'center', width: '100%' } });
   const draw = function () {
     wrap.textContent = '';
+    const pls = placements(post), views = [];
+    if (pls.indexOf('feed') >= 0) views.push(['ig', 'Instagram feed'], ['fb', 'Facebook feed']);
+    if (pls.indexOf('stories') >= 0) views.push(['stories', 'Stories']);
+    if (pls.indexOf('reels') >= 0) views.push(['reels', 'Reels']);
+    if (!views.some(function (v) { return v[0] === st.view; })) st.view = views[0][0];
+    const tall = st.view === 'stories' || st.view === 'reels';
     const tools = h('div', { class: 'tools' });
-    if (post.placement === 'feed') tools.appendChild(h('div', { class: 'seg', role: 'group', 'aria-label': 'Preview' }, [['ig', 'Instagram'], ['fb', 'Facebook']].map(function (p) { return h('button', { 'aria-pressed': String(st.platform === p[0]), onclick: function () { st.platform = p[0]; draw(); } }, p[1]); })));
-    else tools.appendChild(h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.safe, onchange: function (e) { st.safe = e.target.checked; draw(); } }), 'Safe zones'));
+    if (tall) tools.appendChild(h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.safe, onchange: function (e) { st.safe = e.target.checked; draw(); } }), 'Safe zones'));
     tools.appendChild(h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.grid, onchange: function (e) { st.grid = e.target.checked; draw(); } }), 'Profile grid'));
-    add(wrap, [tools, preview(post, client, Object.assign({ onIndex: function (i) { st.index = i; draw(); } }, st))]);
+    add(wrap, [h('div', { class: 'seg', role: 'group', 'aria-label': 'Preview' }, views.map(function (v) { return h('button', { 'aria-pressed': String(st.view === v[0]), onclick: function () { st.view = v[0]; st.index = 0; draw(); } }, v[1]); })),
+      tools, preview(post, client, Object.assign({ onIndex: function (i) { st.index = i; draw(); } }, st))]);
     const v = (post.data || {}).video;
     if (v && /^https?:\/\//.test(v)) wrap.appendChild(h('a', { class: 'btn', href: v, target: '_blank', rel: 'noopener noreferrer' }, 'Open video ↗'));
   };
   draw(); wrap.redraw = draw; wrap.state = st; return wrap;
+}
+
+/* ---------- export package ---------- */
+const CRC = (function () { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(u) { let c = 0xFFFFFFFF; for (let i = 0; i < u.length; i++) c = CRC[(c ^ u[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function zip(files) { // stored, no compression: the images are already compressed
+  const enc = new TextEncoder(), parts = [], central = [], d = new Date(); let off = 0;
+  const time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  files.forEach(function (f) {
+    const name = enc.encode(f.name), crc = crc32(f.data), n = f.data.length;
+    const lh = new DataView(new ArrayBuffer(30)); lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(10, time, true); lh.setUint16(12, date, true); lh.setUint32(14, crc, true); lh.setUint32(18, n, true); lh.setUint32(22, n, true); lh.setUint16(26, name.length, true);
+    const ch = new DataView(new ArrayBuffer(46)); ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint16(12, time, true); ch.setUint16(14, date, true); ch.setUint32(16, crc, true); ch.setUint32(20, n, true); ch.setUint32(24, n, true); ch.setUint16(28, name.length, true); ch.setUint32(42, off, true);
+    parts.push(lh.buffer, name, f.data); central.push(ch.buffer, name); off += 30 + name.length + n;
+  });
+  const size = central.reduce(function (s, b) { return s + b.byteLength; }, 0), end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, size, true); end.setUint32(16, off, true);
+  return new Blob(parts.concat(central, [end.buffer]), { type: 'application/zip' });
+}
+function slug(s) { return String(s || '').normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/[\s_]+/g, '-').toLowerCase().slice(0, 48) || 'post'; }
+function postFiles(post) { // the files a post needs, named by where they go
+  const pls = placements(post), out = [], ext = function () { return '.jpg'; };
+  if (pls.indexOf('feed') >= 0) mediaFor(post, 'feed').forEach(function (m, i, all) { out.push({ m: m, placement: 'Feed', name: 'preview-feed-' + (all.length > 1 ? (i + 1) + '-' : '') + ratioName(m.w / m.h).replace(':', 'x') + ext(m) }); });
+  const tall = pls.filter(function (x) { return x !== 'feed'; }), v = mediaFor(post, 'stories')[0];
+  if (tall.length && v) out.push({ m: v, placement: tall.map(function (x) { return SPEC.placements[x].label + (x === 'reels' ? ' cover' : ''); }).join(' and '), name: 'preview-' + tall.join('-') + '-9x16' + ext(v) });
+  return out;
+}
+function copyText(post, files) {
+  const d = post.data || {}, ad = post.kind === 'ad', L = [], sec = function (t, v) { if (v) L.push('', t.toUpperCase(), v); };
+  L.push(post.title || 'Untitled post', '='.repeat(Math.max(8, (post.title || 'Untitled post').length)), '',
+    'Status:      ' + STATUS[post.status][0] + (post.approved_by ? ' by ' + post.approved_by : ''),
+    'Publish:     ' + (post.publish_date ? fmtDay(post.publish_date) + ' ' + parse(post.publish_date).getFullYear() + (post.publish_time ? ' at ' + post.publish_time : '') : 'Not set'),
+    'Type:        ' + (ad ? 'Ad' : 'Organic post'),
+    'Placements:  ' + placementNames(post));
+  if (ad) { sec('Primary text', d.primary); sec('Headline', d.headline); sec('Description', d.description); sec('Call to action', d.cta); sec('Website URL', d.url); }
+  else { sec('Caption', d.caption); sec('Alt text', d.alt); sec('Photo credit', d.credit); }
+  sec('Video', d.video);
+  if (files.length) L.push('', 'ORIGINAL FILES TO UPLOAD', files.map(function (f) { return (f.m.name || 'unknown file') + '   ' + f.placement + ', ' + f.m.w + ' × ' + f.m.h + ' px (preview: ' + f.name + ')'; }).join('\n'));
+  const bad = checks(post).filter(function (c) { return c.level === 'fail'; });
+  if (bad.length) L.push('', 'NOT READY', bad.map(function (c) { return '- ' + c.text; }).join('\n'));
+  return L.join('\n') + '\n';
+}
+function exportPosts(posts, client, label) {
+  const enc = new TextEncoder(), files = [], index = [], used = {};
+  toast('Building package…');
+  return posts.reduce(function (chain, post) {
+    return chain.then(function () {
+      let dir = (post.publish_date || 'no-date') + '-' + slug(post.title); while (used[dir]) dir += '-2'; used[dir] = 1;
+      const pf = postFiles(post), d = post.data || {};
+      index.push({ folder: dir, title: post.title, status: post.status, approved_by: post.approved_by || null, publish_date: post.publish_date, publish_time: post.publish_time, platform: post.platform || 'meta', type: post.kind, placements: placements(post),
+        text: post.kind === 'ad' ? { primary_text: d.primary || '', headline: d.headline || '', description: d.description || '', call_to_action: d.cta || '', website_url: d.url || '' } : { caption: d.caption || '', alt_text: d.alt || '', photo_credit: d.credit || '' },
+        video_link: d.video || '', files: pf.map(function (f) { return { original_file: f.m.name || '', preview: dir + '/' + f.name, placement: f.placement, width: f.m.w, height: f.m.h }; }) });
+      files.push({ name: dir + '/copy.txt', data: enc.encode(copyText(post, pf)) });
+      return pf.reduce(function (c2, f) { return c2.then(function () { return fetch(f.m.url); }).then(function (r) { if (!r.ok) throw new Error('Could not fetch ' + f.name); return r.arrayBuffer(); }).then(function (buf) { files.push({ name: dir + '/' + f.name, data: new Uint8Array(buf) }); }); }, Promise.resolve());
+    });
+  }, Promise.resolve()).then(function () {
+    files.unshift({ name: 'posts.json', data: enc.encode(JSON.stringify({ client: client.name, instagram: client.handle || '', exported: new Date().toISOString(), posts: index }, null, 2)) });
+    const t = new Date(), name = slug(client.name) + '-' + label + '-' + String(t.getFullYear()).slice(2) + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate()) + '.zip';
+    const a = h('a', { href: URL.createObjectURL(zip(files)), download: name }); document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+    toast('Package downloaded');
+  }).catch(fail);
 }
 
 /* ---------- app state ---------- */
@@ -370,11 +457,20 @@ function topBar(extra) {
 }
 function card(p) {
   const m = (p.media || [])[0], n = S.comments.filter(function (c) { return c.post_id === p.id; }).length, bad = issues(p);
+  const tag = (p.kind === 'ad' ? 'Ad · ' : '') + placementNames(p) + ((p.data || {}).video && placements(p).indexOf('reels') < 0 ? ' · Video' : '');
   return h('button', { class: 'card', onclick: function () { editor(p); } },
-    h('div', { class: 'thumb', style: m ? { backgroundImage: 'url("' + m.url + '")' } : null }, m ? null : 'No media yet', h('span', { class: 'tag' }, (p.kind === 'ad' ? 'Ad · ' : '') + SPEC.placements[p.placement].label + ((p.data || {}).video && p.placement !== 'reels' ? ' · Video' : ''))),
+    h('div', { class: 'thumb', style: m ? { backgroundImage: 'url("' + m.url + '")' } : null }, m ? null : 'No media yet', h('span', { class: 'tag' }, tag)),
     h('div', { class: 'meta' }, h('div', { class: 't' }, p.title || 'Untitled post'),
-      h('div', { class: 'd' }, h('span', null, p.publish_date ? fmtDay(p.publish_date) + (p.publish_time ? ' ' + p.publish_time : '') : 'No date'), n ? h('span', null, n + (n === 1 ? ' comment' : ' comments')) : null, bad ? h('span', null, '▲ ' + bad + (bad === 1 ? ' issue' : ' issues')) : null),
+      h('div', { class: 'd' }, h('span', null, p.publish_date ? fmtDay(p.publish_date) + (p.publish_time ? ' ' + p.publish_time : '') : 'No date'), n ? h('span', null, n + (n === 1 ? ' comment' : ' comments')) : null, bad ? h('span', { class: 'bad' }, bad + (bad === 1 ? ' thing missing' : ' things missing')) : null),
       statusEl(p.status)));
+}
+function exportWeek() {
+  const label = 'week-' + isoWeek(S.week), ok = S.posts.filter(function (p) { return p.status === 'approved' || p.status === 'published'; });
+  if (!S.posts.length) return toast('No posts this week');
+  if (ok.length === S.posts.length) return exportPosts(S.posts, S.client, label);
+  const b = [{ label: 'Cancel' }, { label: 'Export all ' + S.posts.length, cls: ok.length ? '' : 'primary', run: function () { exportPosts(S.posts, S.client, label); } }];
+  if (ok.length) b.push({ label: 'Export approved', cls: 'primary', run: function () { exportPosts(ok, S.client, label); } });
+  dialog('Export week ' + isoWeek(S.week), h('p', null, ok.length + ' of ' + S.posts.length + ' posts are approved. The package holds the text, the publish dates, previews and the names of the original files.'), b);
 }
 function newPost() {
   api.savePost({ client_id: S.client.id, week: S.week, slot: null, publish_date: null, publish_time: '', platform: 'meta', kind: 'organic', placement: 'feed', title: '', data: {}, media: [], notes: '', status: 'draft' })
@@ -395,7 +491,7 @@ function planner() {
   show(topBar(),
     h('div', { class: 'page' },
       weekHead(S.week, function (w) { S.week = w; loadWeek(); }, stat),
-      h('div', { class: 'summary' }, h('span', null, h('b', null, posts.length + ' of ' + goal), ' planned'), h('span', null, h('b', null, count('in_review')), ' in review'), h('span', null, h('b', null, count('changes_requested')), ' changes requested'), h('span', null, h('b', null, count('approved') + count('published')), ' approved')),
+      h('div', { class: 'summary' }, h('span', null, h('b', null, posts.length + ' of ' + goal), ' planned'), h('span', null, h('b', null, count('in_review')), ' in review'), h('span', null, h('b', null, count('changes_requested')), ' changes requested'), h('span', null, h('b', null, count('approved') + count('published')), ' approved'), h('span', { class: 'grow' }), h('button', { class: 'btn', onclick: exportWeek }, 'Export week')),
       h('div', { class: 'cards' }, cells),
       posts.length >= goal ? h('div', { class: 'extras' }, h('button', { class: 'add thin', onclick: newPost }, '+ Add another post')) : null));
 }
@@ -429,9 +525,14 @@ function editor(post) {
   const touch = function () { saved.textContent = 'Unsaved changes'; clearTimeout(timer); timer = setTimeout(flush, 700); pane.redraw(); drawChecks(); };
   const back = function () { (timer ? flush() : saving).then(loadWeek); };
   const pane = previewPane(post, client);
-  const checkList = h('ul', { class: 'checks' });
-  const drawChecks = function () { checkList.textContent = ''; checks(post).forEach(function (c) { checkList.appendChild(h('li', { class: c.level }, h('span', { class: 'i' }, { ok: '✓', warn: '!', fail: '!', info: 'i' }[c.level]), h('span', null, c.text))); }); };
+  const formatList = h('ul', { class: 'checks' }), textList = h('ul', { class: 'checks' }), textWrap = h('div', { class: 'field' }, h('span', { class: 'label' }, 'Text checklist'), textList);
+  const drawChecks = function () {
+    const all = checks(post), t = all.filter(function (c) { return c.group === 'text'; });
+    formatList.textContent = ''; add(formatList, checkList(all.filter(function (c) { return c.group === 'format'; })));
+    textList.textContent = ''; add(textList, checkList(t)); textWrap.hidden = !t.length;
+  };
   const rebuild = function () { flush(); editor(post); };
+  const pls = placements(post);
 
   const field = function (label, key, o) {
     o = o || {};
@@ -444,34 +545,42 @@ function editor(post) {
     upd();
     return h('label', { class: 'field' }, h('span', { class: 'top' }, h('span', { class: 'label' }, label), o.copy === false ? null : h('button', { class: 'copy', type: 'button', onclick: function (e) { e.preventDefault(); copy(post.data[key], label); } }, 'Copy'), count), input, o.help ? h('p', { class: 'help' }, o.help) : null);
   };
-  const seg = function (label, key, opts) { return h('div', { class: 'field' }, h('span', { class: 'label' }, label), h('div', { class: 'seg', role: 'group', 'aria-label': label }, opts.map(function (x) { return h('button', { 'aria-pressed': String(post[key] === x[0]), onclick: function () { if (post[key] !== x[0]) { post[key] = x[0]; rebuild(); } } }, x[1]); }))); };
 
   /* step 1 */
   const date = h('input', { type: 'date', value: post.publish_date || '' });
   date.addEventListener('change', function () { post.publish_date = date.value || null; if (date.value && monday(parse(date.value)) !== post.week) { post.week = monday(parse(date.value)); S.week = post.week; toast('Moved to week ' + isoWeek(post.week)); } touch(); });
   const time = h('input', { type: 'time', value: post.publish_time || '' }); time.addEventListener('change', function () { post.publish_time = time.value; touch(); });
-  const step1 = [seg('Type', 'kind', [['organic', 'Organic post'], ['ad', 'Ad']]), seg('Placement', 'placement', [['feed', 'Feed'], ['stories', 'Stories'], ['reels', 'Reels']]),
-    h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { class: 'label' }, 'Publish date'), date), h('label', { class: 'field' }, h('span', { class: 'label' }, 'Time'), time))];
+  const kind = h('div', { class: 'field' }, h('span', { class: 'label' }, 'Type'), h('div', { class: 'seg', role: 'group', 'aria-label': 'Type' }, [['organic', 'Organic post'], ['ad', 'Ad']].map(function (x) { return h('button', { 'aria-pressed': String(post.kind === x[0]), onclick: function () { if (post.kind !== x[0]) { post.kind = x[0]; rebuild(); } } }, x[1]); })));
+  const where = h('div', { class: 'field' }, h('span', { class: 'label' }, 'Placements'), h('div', { class: 'seg', role: 'group', 'aria-label': 'Placements' }, ORDER.map(function (x) {
+    const on = pls.indexOf(x) >= 0;
+    return h('button', { 'aria-pressed': String(on), onclick: function () {
+      const next = on ? pls.filter(function (y) { return y !== x; }) : pls.concat([x]);
+      if (!next.length) return toast('Keep at least one placement');
+      post.data.placements = ORDER.filter(function (y) { return next.indexOf(y) >= 0; }); post.placement = post.data.placements[0]; rebuild();
+    } }, (on ? '✓ ' : '') + SPEC.placements[x].label);
+  })), h('p', { class: 'help' }, 'Choose every placement this post is made for. Each one needs its own image format.'));
+  const step1 = [kind, where, h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { class: 'label' }, 'Publish date'), date), h('label', { class: 'field' }, h('span', { class: 'label' }, 'Time'), time))];
 
   /* step 2 */
-  const P = SPEC.placements[post.placement], isVideo = post.placement === 'reels';
+  const needsVideo = pls.indexOf('reels') >= 0;
   const thumbs = h('div', { class: 'thumbs' });
   const drawThumbs = function () {
     thumbs.textContent = '';
     post.media.forEach(function (m, i) {
-      thumbs.appendChild(h('div', { class: 'th' }, h('img', { src: m.url, alt: m.name || '' }),
+      const f = fit(m, post), used = f === 'feed' ? pls.indexOf('feed') >= 0 : f === 'vertical' ? pls.some(function (x) { return x !== 'feed'; }) : false;
+      thumbs.appendChild(h('div', { class: 'th ' + (used ? 'good' : 'bad') }, h('img', { src: m.url, alt: m.name || '' }),
         i > 0 ? h('button', { class: 'mv', title: 'Move left', 'aria-label': 'Move image left', onclick: function () { post.media.splice(i - 1, 0, post.media.splice(i, 1)[0]); drawThumbs(); touch(); } }, '‹') : null,
-        h('button', { class: 'x', title: 'Remove', 'aria-label': 'Remove image', onclick: function () { const gone = post.media.splice(i, 1)[0]; api.removeFiles([gone.path]); drawThumbs(); touch(); } }, '×'),
-        h('small', null, m.w + '×' + m.h)));
+        h('button', { class: 'x', title: 'Remove', 'aria-label': 'Remove image', onclick: function () { const gone = post.media.splice(i, 1)[0]; api.removeFiles(filesOf([gone])); drawThumbs(); touch(); } }, '×'),
+        h('small', null, f === 'feed' ? ratioName(m.w / m.h) + ' Feed' : f === 'vertical' ? '9:16 tall' : ratioName(m.w / m.h) + ' no fit')));
     });
   };
-  const file = h('input', { type: 'file', accept: 'image/jpeg,image/png', multiple: post.placement === 'feed', hidden: true });
-  const drop = h('div', { class: 'drop', tabindex: '0', role: 'button' }, h('b', null, isVideo ? 'Upload cover image' : 'Upload image'), 'Drop a file here or click to browse. ' + P.rec + ', JPG or PNG.');
+  const file = h('input', { type: 'file', accept: 'image/jpeg,image/png', multiple: true, hidden: true });
+  const drop = h('div', { class: 'drop', tabindex: '0', role: 'button' }, h('b', null, 'Upload images'), 'Drop the original files here or click to browse. They are measured, and only a light preview is uploaded. Each image is matched to a placement by its format.');
   const take = function (files) {
     files = Array.prototype.filter.call(files, function (f) { return /^image\//.test(f.type); }); if (!files.length) return;
-    drop.firstChild.textContent = 'Uploading…';
-    files.reduce(function (chain, f) { return chain.then(function () { return prepare(f); }).then(function (r) { return api.upload(r.blob, client.id).then(function (u) { if (post.placement !== 'feed') { api.removeFiles(post.media.map(function (m) { return m.path; })); post.media = []; } post.media.push(Object.assign(r.meta, u)); }); }); }, Promise.resolve())
-      .catch(fail).then(function () { drop.firstChild.textContent = isVideo ? 'Upload cover image' : 'Upload image'; drawThumbs(); touch(); });
+    drop.firstChild.textContent = 'Making previews…';
+    files.reduce(function (chain, f) { return chain.then(function () { return prepare(f); }).then(function (r) { return api.upload(r, client.id).then(function (u) { post.media.push(Object.assign(r.meta, u)); }); }); }, Promise.resolve())
+      .catch(fail).then(function () { drop.firstChild.textContent = 'Upload images'; drawThumbs(); touch(); });
   };
   file.addEventListener('change', function () { take(file.files); file.value = ''; });
   drop.addEventListener('click', function () { file.click(); });
@@ -479,7 +588,8 @@ function editor(post) {
   drop.addEventListener('dragover', function (e) { e.preventDefault(); drop.classList.add('over'); });
   drop.addEventListener('dragleave', function () { drop.classList.remove('over'); });
   drop.addEventListener('drop', function (e) { e.preventDefault(); drop.classList.remove('over'); take(e.dataTransfer.files); });
-  const step2 = [field(isVideo ? 'Video link' : 'Video link (optional)', 'video', { type: 'url', placeholder: 'https://', copy: false, help: isVideo ? 'Link to the reel or the video file. Videos are not uploaded here.' : 'Only if this post is a video. Add the link here and upload a cover image below.' }), drop, file, thumbs, h('div', { class: 'field' }, h('span', { class: 'label' }, 'Checks'), checkList)];
+  const step2 = [h('div', { class: 'field' }, h('span', { class: 'label' }, 'Format checklist'), formatList), drop, file, thumbs,
+    field(needsVideo ? 'Video link or file name' : 'Video link or file name (optional)', 'video', { placeholder: 'https:// or reel-final.mp4', copy: false, help: needsVideo ? 'A link the client can open, or the name of the file on your disk. Videos are not uploaded here.' : 'Only if this post is a video. Add a link or the file name, and upload a cover image.' })];
 
   /* step 3 */
   let step3;
@@ -487,11 +597,11 @@ function editor(post) {
     const L = limits(post);
     const cta = h('select', { onchange: function (e) { post.data.cta = e.target.value; touch(); } }, h('option', { value: '' }, 'Choose…'), SPEC.cta.map(function (c) { return h('option', { value: c }, c); })); cta.value = post.data.cta || '';
     step3 = [field('Primary text', 'primary', { rows: 4, limit: L.primary }), field('Headline', 'headline', { limit: L.headline }), field('Description', 'description', { limit: L.description }),
-      h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { class: 'label' }, 'Call to action'), cta), field('Website URL', 'url', { type: 'url', placeholder: 'https://' }))];
+      h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { class: 'label' }, 'Call to action'), cta), field('Website URL', 'url', { type: 'url', placeholder: 'https://' })), textWrap];
   } else {
-    step3 = [field('Caption', 'caption', { rows: 7, limit: SPEC.text.caption, help: 'The first ' + SPEC.text.fold + ' characters show before “more”. Hashtags used: ' + hashtags(post.data.caption) + '.' }),
-      post.placement === 'feed' ? field('Alt text', 'alt', { rows: 2, limit: SPEC.text.alt }) : null,
-      field('Photo credit', 'credit', { placeholder: '@photographer', help: 'For reposts. Not published automatically, add it to the caption too.' })];
+    step3 = [field('Caption', 'caption', { rows: 7, limit: SPEC.text.caption, help: 'The first ' + SPEC.text.fold + ' characters show before “more”.' }),
+      pls.indexOf('feed') >= 0 ? field('Alt text', 'alt', { rows: 2, limit: SPEC.text.alt }) : null,
+      field('Photo credit', 'credit', { placeholder: '@photographer', help: 'For reposts. Not published automatically, add it to the caption too.' }), textWrap];
   }
 
   /* step 4 */
@@ -507,15 +617,16 @@ function editor(post) {
   const act = { draft: ['Send for review', 'in_review', 'Sent for review'], changes_requested: ['Send for review again', 'in_review', 'Sent for review'], in_review: ['Back to draft', 'draft', 'Back in drafts'], approved: ['Mark as published', 'published', 'Marked as published'], published: ['Reopen as draft', 'draft', 'Back in drafts'] }[post.status];
   const go = h('button', { class: 'btn ' + (post.status === 'in_review' || post.status === 'published' ? '' : 'primary'), onclick: function () {
     const bad = issues(post);
-    if (act[1] === 'in_review' && bad) confirmBox('Send with ' + bad + (bad === 1 ? ' issue?' : ' issues?'), 'The checks found problems that are not fixed yet. The client will see the post as it is.', 'Send anyway', function () { setStatus(act[1], act[2]); });
+    if (act[1] === 'in_review' && bad) confirmBox('Send with ' + bad + (bad === 1 ? ' thing missing?' : ' things missing?'), 'The checklists show red items that are not fixed yet. The client will see the post as it is.', 'Send anyway', function () { setStatus(act[1], act[2]); });
     else setStatus(act[1], act[2]);
   } }, act[0]);
   const del = h('button', { class: 'btn ghost', onclick: function () { confirmBox('Delete this post?', 'The post, its images and its comments are removed. This cannot be undone.', 'Delete', function () { clearTimeout(timer); timer = null; saving.then(function () { return api.deletePost(post); }).then(loadWeek).catch(fail); }); } }, 'Delete');
+  const exp = h('button', { class: 'btn', onclick: function () { (timer ? flush() : saving).then(function () { exportPosts([post], client, slug(post.title)); }); } }, 'Export');
   const step = function (n, name, hint, kids) { return h('section', { class: 'step' }, h('header', null, h('span', { class: 'n' }, n), h('h3', null, name), hint ? h('span', { class: 'hint' }, hint) : null), h('div', { class: 'in' }, kids)); };
 
-  show(h('div', { class: 'bar' }, h('button', { class: 'btn', onclick: back }, '‹ Week ' + isoWeek(post.week)), title, statusEl(post.status), post.approved_by ? h('span', { class: 'help' }, 'by ' + post.approved_by) : null, h('span', { class: 'grow' }), saved, del, go),
+  show(h('div', { class: 'bar' }, h('button', { class: 'btn', onclick: back }, '‹ Week ' + isoWeek(post.week)), title, statusEl(post.status), post.approved_by ? h('span', { class: 'help' }, 'by ' + post.approved_by) : null, h('span', { class: 'grow' }), saved, del, exp, go),
     h('div', { class: 'editor' }, h('div', { class: 'stage' }, pane),
-      h('div', { class: 'side' }, step(1, 'Set up', null, step1), step(2, 'Media', P.rec, step2), step(3, 'Text', post.kind === 'ad' ? 'Ad copy' : 'Organic post', step3),
+      h('div', { class: 'side' }, step(1, 'Set up', null, step1), step(2, 'Media', placementNames(post), step2), step(3, 'Text', post.kind === 'ad' ? 'Ad copy' : 'Organic post', step3),
         step(4, 'Review', null, [h('div', { class: 'field' }, h('span', { class: 'label' }, 'Comments'), thread), h('div', { class: 'compose' }, reply, h('div', { class: 'acts' }, send)), h('label', { class: 'field' }, h('span', { class: 'label' }, 'Internal notes'), notes)]))));
   drawThumbs(); drawChecks(); drawThread();
 }
@@ -560,7 +671,7 @@ function clientView() {
       h('div', { class: 'cl-l' }, previewPane(p, c)),
       h('div', { class: 'cl-r' },
         h('div', { class: 'cl-top' }, h('h2', null, p.title || 'Post'), statusEl(p.status)),
-        h('div', { class: 'cl-facts' }, h('span', null, (ad ? 'Ad · ' : 'Organic post · ') + SPEC.placements[p.placement].label + (d.video && p.placement !== 'reels' ? ' · Video' : '')), h('span', null, p.publish_date ? 'Publishes ' + fmtDay(p.publish_date) + (p.publish_time ? ' at ' + p.publish_time : '') : 'Publish date not set')),
+        h('div', { class: 'cl-facts' }, h('span', null, (ad ? 'Ad · ' : 'Organic post · ') + placementNames(p) + (d.video && placements(p).indexOf('reels') < 0 ? ' · Video' : '')), h('span', null, p.publish_date ? 'Publishes ' + fmtDay(p.publish_date) + (p.publish_time ? ' at ' + p.publish_time : '') : 'Publish date not set')),
         h('div', { class: 'copyblock' }, copyEls),
         p.status === 'approved' || p.status === 'published' ? h('p', { class: 'approvedline' }, '✓ Approved' + (p.approved_by ? ' by ' + p.approved_by : '') + (p.approved_at ? ', ' + fmtStamp(p.approved_at) : '')) : null,
         list.length ? h('div', { class: 'thread' }, list.map(function (m) { return h('div', { class: 'msg ' + m.role }, h('div', { class: 'who' }, h('b', null, m.author), ' · ' + fmtStamp(m.created_at)), h('p', null, m.body)); })) : null,

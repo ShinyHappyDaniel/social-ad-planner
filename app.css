@@ -1,4 +1,4 @@
-/* SoMe Planner. Monochrome on purpose. One accent, SHP pink, marks what is selected and nothing else. Status is carried by icon and label. */
+/* SoMe Planner. Monochrome on purpose. One accent, SHP pink, marks what is selected. The checklists use a quiet green and red. Status is carried by icon and label. */
 :root {
   --bg: #262626;
   --panel: #323232;
@@ -12,6 +12,8 @@
   --hover: #444;
   --sel: #5c5c5c;
   --accent: #E60571;
+  --good: #3f8f5f;
+  --bad: #b8483f;
   --r: 4px;
   color-scheme: dark;
 }
@@ -77,6 +79,7 @@ select { appearance: none; padding-right: 26px; background-image: linear-gradien
 /* Week view */
 .page { padding: 18px; max-width: 1500px; margin: 0 auto; }
 .summary { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; color: var(--muted); flex-wrap: wrap; }
+.summary .grow { flex: 1; }
 .summary b { color: var(--strong); }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; align-items: start; }
 .cards .add { min-height: 0; aspect-ratio: 4 / 3.9; }
@@ -91,6 +94,7 @@ select { appearance: none; padding-right: 26px; background-image: linear-gradien
 .card .meta { padding: 8px 10px 10px; display: grid; gap: 4px; }
 .card .t { color: var(--strong); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card .d { color: var(--muted); font-size: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
+.card .d .bad::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--bad); margin-right: 5px; }
 .status { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--text); white-space: nowrap; }
 .status .dot { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid currentColor; display: grid; place-items: center; font-size: 9px; font-weight: 700; line-height: 1; flex: none; }
 .status.draft { color: var(--muted); }
@@ -132,7 +136,8 @@ select { appearance: none; padding-right: 26px; background-image: linear-gradien
 .thumbs { display: flex; gap: 8px; flex-wrap: wrap; }
 .th { position: relative; width: 72px; }
 .th img { width: 72px; height: 72px; object-fit: cover; border: 1px solid var(--line-2); border-radius: 3px; display: block; background: #111; }
-.th.on img { outline: 2px solid #fff; }
+.th.good img { border-color: var(--good); }
+.th.bad img { border-color: var(--bad); }
 .th .x, .th .mv { position: absolute; top: 3px; width: 18px; height: 18px; border-radius: 50%; border: 0; background: rgba(0,0,0,.8); color: #fff; cursor: pointer; font-size: 11px; line-height: 18px; padding: 0; }
 .th .x { right: 3px; }
 .th .mv { left: 3px; }
@@ -140,10 +145,10 @@ select { appearance: none; padding-right: 26px; background-image: linear-gradien
 .checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .checks li { display: grid; grid-template-columns: 18px 1fr; gap: 8px; align-items: start; }
 .checks .i { width: 16px; height: 16px; display: grid; place-items: center; font-size: 10px; font-weight: 700; margin-top: 1px; }
-.checks .ok .i { border-radius: 50%; background: #6a6a6a; color: #fff; }
-.checks .ok { color: var(--muted); }
-.checks .warn .i { border: 1.5px solid var(--strong); color: var(--strong); border-radius: 2px; }
-.checks .fail .i { background: var(--strong); color: #111; border-radius: 2px; }
+.checks .ok .i { border-radius: 3px; background: var(--good); color: #fff; }
+.checks .ok { color: var(--text); }
+.checks .warn .i { border: 1.5px solid var(--muted); color: var(--text); border-radius: 3px; }
+.checks .fail .i { background: var(--bad); color: #fff; border-radius: 3px; }
 .checks .fail { color: var(--strong); font-weight: 600; }
 .checks .info .i { border: 1.5px solid var(--muted); color: var(--muted); border-radius: 50%; font-style: italic; }
 .checks .info { color: var(--muted); }
