@@ -334,3 +334,13 @@ select { appearance: none; padding-right: 26px; background-image: linear-gradien
 .status.approved .dot, .status.published .dot { background: var(--good); border-color: var(--good); color: #fff; }
 .btn.approve { border-color: var(--good); color: #dff3e6; }
 .btn.approve:hover { background: var(--good); color: #fff; }
+
+/* empty date and time: Safari shows today's date greyed out, which looks filled in */
+.dt { position: relative; display: block; }
+.dt input { width: 100%; }
+@supports selector(::-webkit-datetime-edit) {
+  .dt[data-empty]:not(:focus-within)::after { content: "Not set"; position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+  .dt[data-empty] input:not(:focus)::-webkit-datetime-edit { opacity: 0; }
+}
+.next { color: var(--muted); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; margin-left: 6px; }
+@media (max-width: 900px) { .next { display: none; } }

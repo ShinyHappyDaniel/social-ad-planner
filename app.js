@@ -753,6 +753,7 @@ function editor(post) {
   };
 
   /* step 1 */
+  const dt = function (inp) { const w = h('span', { class: 'dt' }, inp), set = function () { if (inp.value) w.removeAttribute('data-empty'); else w.setAttribute('data-empty', ''); }; inp.addEventListener('input', set); inp.addEventListener('change', set); set(); return w; };
   const date = h('input', { type: 'date', value: post.publish_date || '' });
   date.addEventListener('change', function () { post.publish_date = date.value || null; if (date.value && monday(parse(date.value)) !== post.week) { post.week = monday(parse(date.value)); S.week = post.week; toast('Moved to week ' + isoWeek(post.week)); } touch(); });
   const time = h('input', { type: 'time', value: post.publish_time || '' }); time.addEventListener('change', function () { post.publish_time = time.value; touch(); });
@@ -765,7 +766,7 @@ function editor(post) {
       post.data.placements = ORDER.filter(function (y) { return next.indexOf(y) >= 0; }); post.placement = post.data.placements[0]; rebuild();
     } }, (on ? '✓ ' : '') + SPEC.placements[x].label);
   })), h('p', { class: 'help' }, 'Choose every placement this post is made for. The Media list below shows which formats they need.'));
-  const step1 = [kind, where, h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { class: 'label' }, 'Publish date'), date), h('label', { class: 'field' }, h('span', { class: 'label' }, 'Time'), time))];
+  const step1 = [kind, where, h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { class: 'label' }, 'Publish date'), dt(date)), h('label', { class: 'field' }, h('span', { class: 'label' }, 'Time'), dt(time)))];
 
   /* step 2: one row per format the chosen placements need */
   const hasFeed = pls.indexOf('feed') >= 0, tallPls = pls.filter(function (x) { return x !== 'feed'; });
@@ -874,7 +875,7 @@ function editor(post) {
   const exp = h('button', { class: 'btn', onclick: function () { (timer ? flush() : saving).then(function () { exportPosts([post], client, slug(post.title)); }); } }, 'Export');
   const step = function (n, name, hint, kids) { return h('section', { class: 'step' }, h('header', null, h('span', { class: 'n' }, n), h('h3', null, name), hint ? h('span', { class: 'hint' }, hint) : null), h('div', { class: 'in' }, kids)); };
 
-  show(h('div', { class: 'bar' }, logo(back), h('button', { class: 'btn', onclick: back }, '‹ Week ' + isoWeek(post.week)), title, statusEl(post.status), post.approved_by ? h('span', { class: 'help' }, 'by ' + post.approved_by) : null, h('span', { class: 'grow' }), saved, del, exp, okBtn, go),
+  show(h('div', { class: 'bar' }, logo(back), h('button', { class: 'btn', onclick: back }, '‹ Week ' + isoWeek(post.week)), title, statusEl(post.status), post.approved_by ? h('span', { class: 'help' }, 'by ' + post.approved_by) : null, h('span', { class: 'grow' }), saved, del, exp, h('span', { class: 'next' }, 'Next step'), okBtn, go),
     h('div', { class: 'editor' }, h('div', { class: 'stage' }, pane),
       h('div', { class: 'side' }, step(1, 'Set up', null, step1), step(2, 'Media', placementNames(post), step2), step(3, 'Text', post.kind === 'ad' ? 'Ad copy' : 'Organic post', step3),
         step(4, 'Proof', 'Before publishing on Meta', [proof]), step(5, 'Review', null, [h('div', { class: 'field' }, h('span', { class: 'label' }, 'Comments'), thread), h('div', { class: 'compose' }, reply, h('div', { class: 'acts' }, send)), h('label', { class: 'field' }, h('span', { class: 'label' }, 'Internal notes'), notes)]))));
